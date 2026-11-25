@@ -151,6 +151,7 @@ flkforge about each one with the commit and its JSON, as with lazyflk.
   first release, and flk is 0.7.0 since 2026-11-24 (the guest kernel
   on record, host checks, disk checks).
 - Machine snapshots (Firecracker snapshot/restore): nothing blocks it.
+  Draft design with measurements: `docs/snapshot-design.md` (2026-11-24).
 - Done (2026-11-22, main `ce7cf79`): each release and boot
   records its guest kernel (history.md, Machines). Per-app kernels
   (ntsync) are parked until enshrouded asks.

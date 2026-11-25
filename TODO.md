@@ -353,7 +353,8 @@ matches `fib daddr type local`), or only on `bind` addresses (host.toml,
   NAS / a second drive as just another `--to`, or rsync/restic of
   backup_dir; an in-guest `sync`/fsfreeze through `flk exec`.
 - [ ] **Snapshots of machines** (Firecracker snapshot/restore): suspend and
-  sub-second resume.
+  sub-second resume. Measured on mud and designed, not built:
+  `docs/snapshot-design.md` (2026-11-24). Its "Open" list waits on Dayne.
 
 ## Guest kernels
 
