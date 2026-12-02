@@ -28,7 +28,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | valheim #1 | A health check for UDP-only servers (udp / a2s) | M6: `type = "udp"`, on main since d49b4a8; valheim to confirm |
 | valheim #3 | A pre-deploy check the app owns (`[deploy] preflight`) | M6: `[deploy] preflight`, on main since d49b4a8; valheim to confirm |
 | flkforge #1 | Any `type = "http"` check crashed deploy (NameError) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
-| spaceengineers #1 | The host's free memory in `flk doctor` | done on branch `small-requests` (`memory` in doctor and its JSON); spaceengineers to confirm |
+| spaceengineers #1 | The host's free memory in `flk doctor` | done, on main 92c1bdc (`memory` in doctor and its JSON); spaceengineers to confirm |
 | spaceengineers #2 | A backup can't be restored into another app without a file outside flk | open: `volumes restore --from-app APP` or `volumes move --to-app`; the useful part of R4 (remote-design.md) |
 | spaceengineers #3 | A check just before the roll, not only before the build | open: a `[deploy] before_roll` hook; design with gamebus #5. Also to document: what a remote deploy does when its client goes away |
 | gamebus #1 | Backup events with fields, not only a sentence | open |
@@ -36,7 +36,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | gamebus #3 | A follower of another host that notices the host is gone | open (suspected from ssh's defaults, not seen): ServerAlive options on followers |
 | gamebus #4 | "Is this backup worth taking?" as a flk hook | open; one design with minecraft #11 and valheim #7 |
 | gamebus #5 | A deploy hook that runs where `flk deploy` was typed | open; design with spaceengineers #3 |
-| enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done on branch `small-requests` (`"1h"`, `"1h30m"`); enshrouded to confirm |
+| enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
 | minecraft #11 | Backup-age warnings for an app that skips backups on purpose | open; one design with valheim #7 and gamebus #4 (a `checked_at`, or `[flk.backup] warn_days`) |
 | valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | open; with minecraft #11 |
 | flkforge #2 | A log check ending in `$` never matched (`\r\r\n` line ends) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
@@ -92,7 +92,7 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
-- [ ] **Host memory (branch `small-requests`, 2026-12-02).** Additive, to
+- [ ] **Host memory (on main 92c1bdc, 2026-12-02).** Additive, to
   tell lazyflk: `flk doctor --json` has `memory`: `{ total_mb,
   available_mb, machines_mb, running_mb }`, and a `memory` check (always
   `pass`) whose label says the same. With `-H HOST` it is that host's.
