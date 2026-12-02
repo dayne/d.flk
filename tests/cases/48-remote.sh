@@ -54,6 +54,30 @@ test_a_changed_tree_deploys_as_dirty_and_keeps_the_marker() {
   assert_contains "$(cat "$FLK_HOME/src/$APP/Dockerfile")" "# changed"
 }
 
+# flk build sends the directory too (a trial build is of what is here now)
+test_build_sends_the_directory_first() {
+  echo "note $RUN_ID" >"$APP_DIR/NOTES"
+  local out; out=$(here build 2>&1) || fail "build on the peer: $out"
+  assert_contains "$out" "Sending $APP_DIR to peer1:"
+  assert_eq "note $RUN_ID" "$(cat "$FLK_HOME/src/$APP/NOTES")" "the peer's copy has the new file"
+  assert_eq 2 "$(here releases --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')" "a build is not a release"
+}
+
+# What reads this side's stdin, with a machine that stays up: exec
+# --stdin, and a line to the app's console with its answer.
+test_exec_and_console_reach_the_machine_there() {
+  toml_append '[experimental]' '  cmd = ["sh", "-c", "echo up; while read l; do echo \"got: $l\"; done; exec sleep 600"]'
+  here deploy >/dev/null 2>&1 || fail "deploy of an app that stays up"
+  wait_log "up" 30
+  assert_eq "piped $RUN_ID" "$(echo "piped $RUN_ID" | here exec --stdin -- cat)" "exec --stdin through the peer"
+  assert_eq "" "$(echo unread | here exec -- cat)" "no --stdin: the command's stdin is empty"
+  local rc=0; here exec -- sh -c 'exit 7' || rc=$?
+  assert_eq 7 "$rc" "the command's exit status comes back"
+  local out; out=$(here console --send "ping-$RUN_ID" --wait-log "got: ping-$RUN_ID" </dev/null) || fail "console --send through the peer"
+  assert_contains "$out" "got: ping-$RUN_ID"
+  [[ ! -d $R/here-home/apps/$APP ]] || fail "the app appeared on the sending host"
+}
+
 test_destroy_removes_the_sent_directory() {
   here -H peer1 apps destroy "$APP" --yes >/dev/null 2>&1 || fail "destroy"
   [[ ! -e $FLK_HOME/src/$APP ]] || fail "the sent directory outlived the app"

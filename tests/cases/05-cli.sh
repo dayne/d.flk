@@ -990,3 +990,25 @@ test_image_user_switch() {
   assert_eq 'setpriv="setpriv" chroot="chroot" busybox="none" busybox+agent="agent" static="agent" root=nil ' \
     "$got" "ImageReport.switch"
 }
+
+# secrets import (KEY=VALUE lines on stdin) and unset; set and list are
+# also in 20-mcshadow, with a machine.
+test_secrets_import_and_unset() {
+  names() { flk secrets list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).map { _1["name"] }.join(" ")'; }
+  flk secrets set A=1 --stage >/dev/null
+  local out
+  out=$(printf '# a comment\n\nB=two words\nC=x=y\n' | flk secrets import --stage) || fail "import: $out"
+  assert_contains "$out" "Staged"
+  assert_eq "A B C" "$(names)" "after import"
+  assert_eq "$(printf 'x=y' | sha256sum | cut -c1-16)" \
+    "$(flk secrets list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["name"] == "C" }["digest"]')" "a value keeps its own ="
+  [[ $(flk secrets list) != *"two words"* ]] || fail "secrets list printed a value"
+  out=$(printf 'D=4\nnot a pair\n' | flk secrets import --stage 2>&1) && fail "import took a line without ="
+  assert_contains "$out" "bad line: not a pair"
+  assert_eq "A B C" "$(names)" "a bad line changes nothing"
+  out=$(flk secrets unset B NOPE 2>&1) || fail "unset: $out"   # no machine runs: nothing to restart
+  assert_contains "$out" "no secret NOPE"
+  assert_eq "A C" "$(names)" "after unset"
+  flk secrets unset A C --stage >/dev/null
+  assert_eq "[]" "$(flk secrets list --json | tr -d ' \n')" "all unset"
+}

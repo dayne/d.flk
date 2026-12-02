@@ -132,6 +132,19 @@ test_backup_copies_to_another_disk() {
   [[ $(backups_json | json_get 2.copies.0.pruned_at) != null ]] || fail "a stale copy entry wasn't put right"
 }
 
+test_no_copy_skips_the_copy_this_time() {
+  host_conf "backup_copy_to = \"$OFF\"" "backup_copy_keep = 2"
+  local out before; before=$(ls "$OFF/$APP/data")
+  sleep 1
+  out=$(flk volumes backup data --no-copy) || fail "backup --no-copy failed: $out"
+  [[ $out != *"copy data/"* ]] || fail "--no-copy copied: $out"
+  assert_eq "" "$(copy_field 0 "$OFF" ok)" "no copy recorded for the new backup"
+  assert_eq "$before" "$(ls "$OFF/$APP/data")" "the destination is as it was"
+  # flk volumes copy sends it later
+  flk volumes copy data >/dev/null || fail "copy failed"
+  assert_eq true "$(copy_field 0 "$OFF" ok)" "copied afterwards"
+}
+
 test_copies_over_ssh() {
   fake_ssh
   local remote="$WORK/remote-26-$RUN_ID" out
