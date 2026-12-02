@@ -176,6 +176,156 @@ test_a_bad_host_key_fails_before_anything_is_sent() {
   assert_eq "$n" "$(wc -l <"$FLK_FAKE_PEERS/calls.log")" "nothing was sent"
 }
 
+# What is about a host never follows flk.toml to a peer (the whole list:
+# a stray flk.toml once sent `config set` from a test run to a real host).
+# An option no command has stops each one before it does anything, on
+# whichever host it was routed to: only the routing is under test.
+test_host_level_commands_never_follow_flk_toml() {
+  local n cmd; n=$(wc -l <"$FLK_FAKE_PEERS/calls.log")
+  for cmd in setup doctor version resume stop-all disk images "images prune" apps "apps list" "apps prune" ports "ports sync" \
+             "ports reap" "config set" "config unset" "config show --host" "check --host" "check --all" "context --all" \
+             "events --all" peers completion help; do
+    # shellcheck disable=SC2086
+    here $cmd --no-such-option >/dev/null 2>&1 && fail "flk $cmd took --no-such-option"
+    assert_eq "$n" "$(wc -l <"$FLK_FAKE_PEERS/calls.log")" "flk $cmd stays on this host"
+  done
+  # the same probe does leave for a command about the app
+  here status --no-such-option >/dev/null 2>&1 && fail "status took --no-such-option"
+  assert_eq $((n + 1)) "$(wc -l <"$FLK_FAKE_PEERS/calls.log")" "flk status goes to the peer"
+  # FLK_HOST=local, as tests/run.sh sets it, keeps that one here too
+  WITH_HOST=local here status --no-such-option >/dev/null 2>&1 || true
+  assert_eq $((n + 1)) "$(wc -l <"$FLK_FAKE_PEERS/calls.log")" "FLK_HOST=local"
+}
+
+# A command that arrived from another host (FLK_HOP) is never sent on: a
+# flk.toml there that names a third host is an error, not a second hop.
+test_a_command_that_arrived_is_not_sent_on() {
+  local n out; n=$(wc -l <"$FLK_FAKE_PEERS/calls.log")
+  out=$(FLK_HOP=1 here status 2>&1) && fail "a second hop was made"
+  assert_contains "$out" "is called 'here'"
+  assert_contains "$out" 'name = "peer1"'
+  assert_eq "$n" "$(wc -l <"$FLK_FAKE_PEERS/calls.log")" "nothing was sent"
+  # -H is the user's word and still goes, hop or not
+  assert_eq peer1 "$(FLK_HOP=1 here -H peer1 version --json | json_get host)"
+}
+
+# peer_env NAME PATH: a peer whose flk is whatever PATH finds (HOME is
+# empty, so ~/.local/bin there has none)
+peer_env() {
+  mkdir -p "$R/$1-home" "$R/$1-state"
+  echo "name = \"$1\"" >"$R/$1-host.toml"
+  cat >"$FLK_FAKE_PEERS/$1.env" <<ENV
+export FLK_HOME="$R/$1-state" FLK_HOST_CONFIG="$R/$1-host.toml" PEER_HOME="$R/$1-home" HOME="$R/$1-home" PATH="$2"
+ENV
+}
+# app_for HOST: a copy of the app's directory under another name, for HOST
+app_for() {
+  mkdir -p "$R/for-$1"
+  sed "s/host = \"peer1\"/host = \"$1\"/; s/^app = .*/app = \"flkt-$1-$RUN_ID\"/" "$SRC/flk.toml" >"$R/for-$1/flk.toml"
+}
+
+test_a_peer_with_another_flk_version() {
+  # the same flk, saying it is 0.0.1
+  mkdir -p "$R/vers1-bin"
+  peer_env vers1 "$R/vers1-bin:$PATH"
+  cat >"$R/vers1-bin/flk" <<SH
+#!/bin/sh
+[ "\$1 \$2" = "version --json" ] || exec "$FLK_BIN" "\$@"
+"$FLK_BIN" version --json | sed 's/"version": *"[^"]*"/"version": "0.0.1"/'
+SH
+  chmod +x "$R/vers1-bin/flk"
+  app_for vers1
+  local out; out=$(DIR="$R/for-vers1" here launch --no-deploy 2>&1) || fail "launch on a peer with another version: $out"
+  assert_contains "$out" "on vers1 0.0.1"
+  [[ -f $R/vers1-state/src/flkt-vers1-$RUN_ID/flk.toml ]] || fail "the directory wasn't sent"
+  out=$(here peers --json)
+  assert_eq false "$(ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["name"] == "vers1" }["same_version"]' <<<"$out")"
+  assert_contains "$(here peers)" "0.0.1 (differs)"
+  here -H vers1 apps destroy "flkt-vers1-$RUN_ID" --yes >/dev/null 2>&1 || fail "destroy on vers1"
+}
+
+test_a_peer_with_an_older_flk_or_none_is_refused() {
+  # before 0.8.0 `flk version` had no --json
+  mkdir -p "$R/old1-bin"
+  peer_env old1 "$R/old1-bin:$PATH"
+  printf '#!/bin/sh\necho "Error: flk version: unexpected argument: --json" >&2\nexit 1\n' >"$R/old1-bin/flk"
+  chmod +x "$R/old1-bin/flk"
+  app_for old1
+  local out; out=$(DIR="$R/for-old1" here launch --no-deploy 2>&1) && fail "launched on a peer with an older flk"
+  assert_contains "$out" "old1's flk is older than this one"
+  [[ ! -e $R/old1-state/src ]] || fail "the directory was sent to a peer that can't take it"
+  [[ $(cat "$HERE_HOME/remote_apps.json") != *old1* ]] || fail "a failed launch was remembered"
+}
+
+test_a_peer_without_flk_says_so() {
+  [[ -z $(PATH=/usr/bin:/bin type -P flk) ]] || skip_test "there is a flk in /usr/bin or /bin here"
+  peer_env bare1 "/usr/bin:/bin"
+  app_for bare1
+  local out; out=$(DIR="$R/for-bare1" here launch --no-deploy 2>&1) && fail "launched on a peer without flk"
+  assert_contains "$out" "bare1 has no flk"
+  [[ ! -e $R/bare1-state/src ]] || fail "the directory was sent to a peer without flk"
+  # a plain command says so too, with exit code 97 from the peer
+  local rc=0; out=$(here -H bare1 version 2>&1) || rc=$?
+  assert_eq 97 "$rc" "the exit code for no flk on the peer"
+  assert_contains "$out" "flk: not found on this host"
+}
+
+# The peer's flk processes that follow events (told from this host's by
+# their FLK_HOME). Listed, never signalled, by this test.
+peer_followers() {
+  local p
+  for p in $(pgrep -u "$(id -u)" -f -- 'events --all -f --json' || true); do
+    tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx "FLK_HOME=$R/peer1-state" && echo "$p"
+  done
+  return 0
+}
+has_followers() { [[ -n $(peer_followers) ]]; }
+no_followers() { [[ -z $(peer_followers) ]]; }
+
+# `flk logs -f` or `events -f` cut off here (killed, its terminal gone)
+# mustn't live on over there: the peer's flk is stopped with it.
+test_a_follower_there_stops_when_flk_here_goes_away() {
+  local sig pid
+  for sig in TERM KILL; do
+    (cd "$SRC" && unset FLK_HOST && FLK_HOME="$HERE_HOME" FLK_HOST_CONFIG="$R/here-host.toml" \
+       exec "$FLK_BIN" -H peer1 events --all -f --json) </dev/null >/dev/null 2>&1 &
+    pid=$!
+    wait_until 10 has_followers || fail "the follower never started on the peer"
+    kill -s "$sig" "$pid"
+    wait "$pid" 2>/dev/null || true
+    wait_until 10 no_followers || {
+      local left; left=$(peer_followers)
+      kill $left 2>/dev/null || true   # ours: their FLK_HOME is this run's
+      fail "after SIG$sig here, the peer's flk was still following (pid $left)"
+    }
+  done
+}
+
+test_peers_as_a_table_and_bad_host_settings() {
+  local out
+  out=$(here peers) || fail "flk peers: $out"
+  assert_contains "$out" "This host: here"
+  assert_contains "$out" "$PEER_APP"
+  [[ $(grep -E '^peer1 ' <<<"$out") == *ok* ]] || fail "peer1 isn't shown as ok: $out"
+  printf 'name = "here"\n[peers]\n  gone = "nowhere"\n' >"$R/here-host.toml"
+  out=$(here peers 2>&1) && fail "an unreachable peer exits 0"
+  assert_contains "$out" "unreachable"
+  assert_contains "$out" "gone: can't reach gone"
+  # a host that has sent nothing anywhere
+  mkdir -p "$R/empty-home"
+  echo 'name = "here"' >"$R/here-host.toml"
+  assert_contains "$(HERE_HOME="$R/empty-home" here peers)" "No peers"
+  assert_eq "[]" "$(HERE_HOME="$R/empty-home" here peers --json | tr -d ' \n')"
+  # host.toml: a name or destination that ssh would read as an option
+  echo 'name = "-oProxyCommand=x"' >"$R/here-host.toml"
+  out=$(here peers 2>&1) && fail "a name starting with a dash was accepted"
+  assert_contains "$out" "name is a host name"
+  printf 'name = "here"\n[peers]\n  p = "-oProxyCommand=x"\n' >"$R/here-host.toml"
+  out=$(here -H p version 2>&1) && fail "a destination starting with a dash was accepted"
+  assert_contains "$out" "[peers] lists other flk hosts"
+  echo 'name = "here"' >"$R/here-host.toml"
+}
+
 test_destroy_there_forgets_the_app_here() {
   here -H peer1 apps destroy "$PEER_APP" --yes >/dev/null 2>&1 || fail "destroy on the peer"
   assert_eq "{}" "$(tr -d ' \n' <"$HERE_HOME/remote_apps.json")"
