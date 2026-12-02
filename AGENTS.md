@@ -45,8 +45,9 @@ Working on flk itself:
   M6), gamebus (`~/m.gamebus`: `events --all -f --json`, `apps list
   --json`, `status --json`, `logs --no-tail`) and the game repos' own
   scripts.
-- Tests: `tests/run.sh --fast` (no VMs, no root), and `tests/run.sh` for the
-  full run. The runner sets `FLK_HOST=local` and a fake ssh, so no test
+- Tests: `tests/run.sh --fast` (no VMs, no root), `tests/run.sh --no-install`
+  (those and the VM tests: the everyday run) and `tests/run.sh` for the
+  full run, which adds an install in a VM of each distro (minutes each). The runner sets `FLK_HOST=local` and a fake ssh, so no test
   command can reach another host; trying a checkout on a real peer is done
   by hand, with `flkt-*` apps (`docs/remote-design.md`, "On a real peer").
   Never leave an `flk.toml` in the checkout's root. `./flk-sanity.sh` checks the host. Open issues are in `TODO.md`,

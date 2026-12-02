@@ -67,6 +67,7 @@ Get the code first if you haven't already:
 
 6. **Check.** `flk doctor` should say "Ready to fly, locally." (any `!`
    lines under "Optional" after it are features you can add later).
-   `{{SRC}}/tests/run.sh` runs the end-to-end tests (a few minutes).
+   `{{SRC}}/tests/run.sh --no-install` runs the end-to-end tests (a few minutes;
+   without `--no-install` it also installs flk in a VM of each distro).
 
 Next: flk help first-app

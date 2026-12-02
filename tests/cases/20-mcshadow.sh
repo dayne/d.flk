@@ -135,7 +135,6 @@ test_guest_egress_nat_and_dns() {
 # Needs flk to honour kill_timeout: the world save takes 15s, longer than
 # the default 10s before flk kills the VM.
 test_kill_timeout_allows_slow_save() {
-  grep -q kill_timeout "$FLK_SRC"/lib/flk/*.rb || pending "flk ignores kill_timeout (stop kills after 10s)"
   ensure_up
   toml_set 'SAVE_SECONDS' 'SAVE_SECONDS = "15"'
   flk deploy
