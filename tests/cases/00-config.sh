@@ -129,6 +129,26 @@ test_kill_timeout_formats() {
   assert_contains "$out" "can't parse kill_timeout"
 }
 
+# enshrouded.flk BUGS #6: hours, and combined forms, wherever a duration
+# is read; the error names what is taken.
+test_durations_take_hours() {
+  stage_app hello
+  toml_append '' '[checks.space]' '  type = "disk"' '  path = "/"' '  interval = "1h"' '  grace_period = "1h30m"' '  timeout = "90s"'
+  local cfg; cfg=$(config)
+  assert_eq 3600 "$(json_get machine_config.checks.0.interval <<<"$cfg")" '"1h"'
+  assert_eq 5400 "$(json_get machine_config.checks.0.grace_period <<<"$cfg")" '"1h30m"'
+  assert_eq 90 "$(json_get machine_config.checks.0.timeout <<<"$cfg")" '"90s"'
+  local bad out
+  for bad in 1x 2d 1.5m 1h30 h; do
+    sed -i "s/^  interval = .*/  interval = \"$bad\"/" "$APP_DIR/flk.toml"
+    out=$(config 2>&1) && fail "accepted interval = $bad"
+    assert_contains "$out" "can't parse check space interval '$bad' (want seconds, or a number with s, m or h: 30, \"30s\", \"5m\", \"1h\", \"1h30m\")"
+  done
+  sed -i -e 's/^  interval = .*/  interval = "2h"/' -e 's/^app = .*/&\nkill_timeout = "2h"/' "$APP_DIR/flk.toml"
+  out=$(config 2>&1) && fail "accepted kill_timeout = 2h"
+  assert_contains "$out" "over the 300s"
+}
+
 test_kill_timeout_capped() {
   stage_app hello
   sed -i 's/^app = .*/&\nkill_timeout = "5m"/' "$APP_DIR/flk.toml"
@@ -187,7 +207,17 @@ test_doctor_json() {
     d["checks"].each { |c| abort "no id: #{c}" unless c["id"].to_s.match?(/\A[a-z_]+(:\S.*)?\z/) }
     %w[kvm bridge kernel engine].each { |id| abort "no #{id} check" unless d["checks"].any? { _1["id"] == id } }
     abort "no disk check" unless d["checks"].any? { _1["id"].start_with?("disk:/") }
-    abort "ok disagrees with checks" unless d["ok"] == d["checks"].none? { _1["status"] == "fail" }' "$out"
+    abort "ok disagrees with checks" unless d["ok"] == d["checks"].none? { _1["status"] == "fail" }
+    # spaceengineers.flk BUGS #1: memory of the host, in MB
+    m = d["memory"] or abort "no memory"
+    %w[total_mb available_mb machines_mb running_mb].each { |k| abort "memory.#{k}: #{m[k].inspect}" unless m[k].is_a?(Integer) }
+    abort "memory: #{m}" unless m["total_mb"] > 0 && m["available_mb"].between?(0, m["total_mb"]) && m["running_mb"] <= m["machines_mb"]
+    c = d["checks"].find { _1["id"] == "memory" } or abort "no memory check"
+    abort "memory check: #{c}" unless c["status"] == "pass" && c["label"].match?(/\Amemory: [\d.]+G, [\d.]+G available; machines are set to use [\d.]+G/)' "$out"
+  # read from /proc/meminfo's kB, with the machines flk knows of; nothing where it can't be read
+  assert_eq '[2048,1024,true]' "$(ruby -I"$FLK_SRC/lib" -rflk -rjson -e 'c = Flk::CLI.new
+    m = c.send(:host_memory, "MemTotal:  2097152 kB\nMemFree: 1 kB\nMemAvailable: 1048576 kB\n")
+    puts JSON.generate([m["total_mb"], m["available_mb"], c.send(:host_memory, "garbage").nil?])')" "host_memory"
 }
 
 # Two host checks with a setting each: room on the disk under flk's
@@ -378,7 +408,7 @@ test_check_interval() {
   assert_eq null "$(json_get machine_config.checks.2.interval <<<"$cfg")" "no interval: deploys only"
   [[ $cfg != *"unknown key"* && $cfg != *"interval"*"ignores"* ]] || fail "interval warns: $cfg"
   local bad out
-  for bad in '"0s"' '"soon"' '"1h30m"'; do
+  for bad in '"0s"' '"soon"' '"1h30"'; do
     stage_app hello
     toml_append '' '[checks.c]' '  port = 80' "  interval = $bad"
     out=$(config 2>&1) && fail "config show accepted interval = $bad"

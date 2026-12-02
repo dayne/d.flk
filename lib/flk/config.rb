@@ -171,16 +171,21 @@ module Flk
       v
     end
 
-    # 30, "30s" or "2m" as seconds, like fly's durations; default when nil.
+    DURATION_WANTED = 'want seconds, or a number with s, m or h: 30, "30s", "5m", "1h", "1h30m"'.freeze
+
+    # 30, "30s", "2m", "1h" or "1h30m" as seconds, like fly's durations;
+    # default when nil.
     def self.seconds(v, default, label)
       return default if v.nil?
       s = v.to_s.strip.downcase
-      raise Error, "can't parse #{label} '#{v}' (want seconds, e.g. 30 or \"30s\")" unless s =~ /\A(\d+)(s|m)?\z/
-      $2 == "m" ? $1.to_i * 60 : $1.to_i
+      return s.to_i if s.match?(/\A\d+\z/)
+      m = s.match(/\A(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\z/)
+      raise Error, "can't parse #{label} '#{v}' (#{DURATION_WANTED})" if s.empty? || m.nil?
+      m[1].to_i * 3600 + m[2].to_i * 60 + m[3].to_i
     end
 
     # fly's kill_timeout: seconds between the stop signal and a hard kill.
-    # Accepts 30 or "30s"/"2m", like fly. Default 10 (flk's old fixed value).
+    # Accepts 30, "30s" or "2m", like fly. Default 10 (flk's old fixed value).
     def kill_timeout
       v = data["kill_timeout"]
       secs = AppConfig.seconds(v, 10, "kill_timeout")

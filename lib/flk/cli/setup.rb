@@ -144,7 +144,8 @@ module Flk
       ok = results.none? { _1["status"] == "fail" }
       if o[:json]
         return puts(JSON.pretty_generate("schema" => JSON_SCHEMA, "ok" => ok, "checks" => results,
-                                         "services" => services_status, "kernel" => host_kernel))
+                                         "services" => services_status, "kernel" => host_kernel,
+                                         "memory" => host_memory))
       end
       icons = { "pass" => Util.green("✔"), "fail" => Util.red("✘"), "warn" => Util.yellow("!") }
       warns, main = results.partition { _1["status"] == "warn" }
@@ -204,6 +205,7 @@ module Flk
       boot_service_check(record)
       exit_hook_check(record)
       tmux_server_check(record)
+      memory_check(record)
       disk_space_check(record)
       backup_check(record)
       services_check(record)
@@ -212,6 +214,32 @@ module Flk
       agent_check(record)
       check_runner_check(record)
       results
+    end
+
+    # The host's memory and what machines are set to take of it, in MB:
+    # { total_mb, available_mb, machines_mb, running_mb }. machines_mb is
+    # the memory_mb of every machine that runs or should (flk resume would
+    # start it); running_mb of those running now. A machine uses its
+    # memory as its guest touches it, so available_mb already has what the
+    # running ones took. nil where /proc/meminfo can't be read.
+    def host_memory(meminfo = (File.read("/proc/meminfo") rescue ""))
+      kb = meminfo.scan(/^(\w+):\s+(\d+) kB/).to_h { [_1, _2.to_i] }
+      return nil unless kb["MemTotal"] && kb["MemAvailable"]
+      ms = App.all.flat_map(&:machines)
+      mb = ->(list) { list.sum { _1.config["memory_mb"].to_i } }
+      running = ms.select(&:running?)
+      { "total_mb" => kb["MemTotal"] / 1024, "available_mb" => kb["MemAvailable"] / 1024,
+        "machines_mb" => mb[(running + ms.select { _1.desired_state == "started" }).uniq(&:id)], "running_mb" => mb[running] }
+    end
+
+    # Told, never judged: how much is too much depends on what the
+    # machines really use (flk machine stats).
+    def memory_check(record)
+      m = host_memory or return
+      gb = ->(v) { format("%.1fG", v / 1024.0) }
+      label = "memory: #{gb[m['total_mb']]}, #{gb[m['available_mb']]} available; machines are set to use #{gb[m['machines_mb']]}"
+      label += " (#{gb[m['running_mb']]} of it running now)" if m["running_mb"] != m["machines_mb"]
+      record["memory", label, "pass", nil]
     end
 
     # Directories whose disks must be mounted while machines run: flk's

@@ -71,8 +71,11 @@ module Flk
                 "--fix also creates ~/.local/bin/flk and configures podman short image names (FROM ruby:3.3) if either is missing. Safe to re-run."] },
       { name: "doctor", group: "Setup", opts: [JSON_OPT], json: true,
         summary: "Check host readiness",
-        notes: ['--json prints {"schema", "ok", "checks": [{"id", "label", "status", "hint"}], "services": [...]}; id names what is checked and stays the same while the label\'s wording and numbers change (a check that finds several problems repeats it); status is pass, fail or warn. warn means flk works but an optional feature (port forwarding) is off; ok is false only when a check fails.',
-                'services: flk-net.service, flk-machines.service and flk-tmux.service as systemd sees them: {"unit", "installed", "enabled", "active", "sub", "result", "since"}.'] },
+        notes: ['--json prints {"schema", "ok", "checks": [{"id", "label", "status", "hint"}], "services": [...], "kernel", "memory"}; id names what is checked and stays the same while the label\'s wording and numbers change (a check that finds several problems repeats it); status is pass, fail or warn. warn means flk works but an optional feature (port forwarding) is off; ok is false only when a check fails.',
+                'services: flk-net.service, flk-machines.service and flk-tmux.service as systemd sees them: {"unit", "installed", "enabled", "active", "sub", "result", "since"}.',
+                'memory: {"total_mb", "available_mb", "machines_mb", "running_mb"}: the host\'s memory, what is free for more ' \
+                "(a machine takes its memory as its guest uses it, so this already counts the running ones), the memory_mb of every " \
+                "machine that runs or should, and of those running now. flk only tells it: nothing warns."] },
       { name: "version", group: "Setup", summary: "Print the flk version", opts: [JSON_OPT], json: true,
         notes: ['--json prints {"schema", "version", "host", "root", "subnet"}: host is this host\'s name among flk hosts ' \
                 "(name in host.toml, else the hostname), root its state dir, subnet its machines' network. " \

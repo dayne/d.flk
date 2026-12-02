@@ -18,7 +18,7 @@ module Flk
 
     # [section, name, type, default, doc]; :flk as a sixth element marks
     # a key fly.toml doesn't have. Types: string, integer, boolean, table,
-    # list, duration (30, "30s" or "2m"), command (a string for sh -c, or
+    # list, duration (30, "30s", "5m", "1h" or "1h30m"), command (a string for sh -c, or
     # a list), regex.
     READ = [
       ["", "app", "string", nil, "The app's name: lowercase letters, digits, dashes. Required."],

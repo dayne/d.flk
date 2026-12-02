@@ -149,7 +149,7 @@ To ask whether this flk has a setting, look for its `key` (such as
   `[[services.ports]] port`: host ports to forward. Refused: ports below 1024
   (allow with `sudo FLK_MIN_PORT=N {{SRC}}/setup-host.sh`) and ports a host process
   listens on outside loopback. `flk ports` shows blocked ports and why.
-- `kill_timeout`: `30`, `"30s"` or `"2m"`. Default 10, at most {{MAX_KILL_TIMEOUT}} seconds.
+- `kill_timeout`: a duration: `30`, `"30s"`, `"2m"` (durations also take `"1h"` and `"1h30m"`). Default 10, at most {{MAX_KILL_TIMEOUT}} seconds.
 - `[[restart]]`: `policy` = `"on-failure"` (default: restart after a non-zero
   exit or a crash), `"always"` (after any exit) or `"never"`; `retries`
   (default 10; fly's `max_retries` is read too) restarts in a row, with 1, 2, 4... up to 60s between them,
@@ -192,7 +192,7 @@ To ask whether this flk has a setting, look for its `key` (such as
   release and the deploy stops. Also read: `[[services.tcp_checks]]`,
   `[[services.http_checks]]` (on that service's port), `[[http_service.checks]]`.
 
-  `interval` (`"5m"`, `90`): also try the check that often while the
+  `interval` (`"5m"`, `"1h"`, `90`): also try the check that often while the
   machine runs. `flk check` runs every check by hand; `flk-check.timer`
   (`--install-service`) runs the ones with an interval, at most once a
   minute. Each machine keeps its last results (`flk status`, `checks` in
