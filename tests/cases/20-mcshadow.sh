@@ -112,6 +112,18 @@ test_proxy_forwards_to_vm() {
   kill "$pid"
 }
 
+# --bind: another listen address (a second loopback address here, so the
+# test opens nothing to the LAN)
+test_proxy_bind_address() {
+  ensure_up
+  local port=$((25900 + RANDOM % 90)) pid
+  "$FLK_BIN" -a "$APP" proxy --bind 127.0.0.2 "$port:25565" >/dev/null 2>&1 &
+  pid=$!
+  wait_until 10 mc_up 127.0.0.2 "$port" || { kill "$pid"; fail "no status ping through flk proxy --bind 127.0.0.2 on :$port"; }
+  mc_up 127.0.0.1 "$port" && { kill "$pid"; fail "the proxy also listens on 127.0.0.1"; }
+  kill "$pid"
+}
+
 test_guest_egress_nat_and_dns() {
   host_online || skip_test "host is offline"
   ensure_up

@@ -130,3 +130,38 @@ TOML
   [[ $out == *NameError* ]] && fail "crashed: $out"
   true
 }
+
+# [build] args reach the Dockerfile's ARG; [experimental] entrypoint
+# replaces the image's ENTRYPOINT, and cmd its CMD, as its arguments.
+test_build_args_and_entrypoint() {
+  cat >"$APP_DIR/Dockerfile" <<'DOCKER'
+FROM docker.io/library/alpine:3.20
+ARG FLAVOR=plain
+RUN echo "$FLAVOR" >/flavor
+ENTRYPOINT ["echo", "image-entrypoint"]
+CMD ["image-cmd"]
+DOCKER
+  cat >"$APP_DIR/flk.toml" <<TOML
+app = "$APP"
+[build]
+  dockerfile = "Dockerfile"
+  [build.args]
+    FLAVOR = "spicy"
+[experimental]
+  entrypoint = ["sh", "-c", "echo entry flavor=\$(cat /flavor) arg=\$1", "--"]
+  cmd = ["from-cmd"]
+[[restart]]
+  policy = "never"
+[[vm]]
+  cpus = 1
+  memory_mb = 128
+TOML
+  local out; out=$(flk deploy 2>&1) || fail "deploy: $out"
+  wait_log "entry flavor=spicy arg=from-cmd" 30
+  log_has "image-entrypoint" && fail "the image's ENTRYPOINT ran"
+  # without the keys: the image's own, and the ARG's default
+  sed -i -e '/build.args/,/FLAVOR/d' -e '/^\[experimental\]/,/cmd = /d' "$APP_DIR/flk.toml"
+  wait_until 30 is_stopped
+  flk deploy >/dev/null 2>&1 || fail "second deploy"
+  wait_log "image-entrypoint image-cmd" 30
+}

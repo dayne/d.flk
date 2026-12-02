@@ -503,3 +503,29 @@ test_config_keys_json() {
   assert_contains "$out" "unknown key flk.rootfs_extra"
   [[ $out != *"unknown key flk.rootfs_extra_mb"* ]] || fail "a listed key warns: $out"
 }
+
+# fly.toml's other names and places for things flk reads ([[services]]
+# tcp_checks / http_checks, [[restart]] max_retries), and fly.toml keys
+# flk has no use for: accepted without a warning.
+test_fly_names_for_checks_and_retries_and_unused_keys() {
+  stage_app hello
+  sed -i -e 's/^app = .*/&\nkill_signal = "SIGINT"\nswap_size_mb = 512/' -e 's/^\( *\)memory_mb = .*/&\n\1cpu_kind = "shared"/' "$APP_DIR/flk.toml"
+  toml_append '' '[[restart]]' '  policy = "on-failure"' '  max_retries = 3' \
+    '' '[[services]]' '  internal_port = 8080' '  protocol = "tcp"' '  auto_stop_machines = "off"' '  min_machines_running = 1' \
+    '  [[services.tcp_checks]]' '    grace_period = "5s"' '    interval = "20s"' \
+    '  [[services.http_checks]]' '    path = "/health"' '    timeout = "3s"'
+  local cfg; cfg=$(config 2>&1) || fail "config show failed: $cfg"
+  assert_eq 3 "$(json_get machine_config.restart.retries <<<"$cfg")" "max_retries is retries"
+  assert_eq on-failure "$(json_get machine_config.restart.policy <<<"$cfg")"
+  assert_eq services.tcp_checks.0 "$(json_get machine_config.checks.0.name <<<"$cfg")" "the check's name"
+  assert_eq tcp "$(json_get machine_config.checks.0.type <<<"$cfg")"
+  assert_eq 8080 "$(json_get machine_config.checks.0.port <<<"$cfg")" "a service's check is on its internal_port"
+  assert_eq 20 "$(json_get machine_config.checks.0.interval <<<"$cfg")"
+  assert_eq http "$(json_get machine_config.checks.1.type <<<"$cfg")"
+  assert_eq /health "$(json_get machine_config.checks.1.path <<<"$cfg")"
+  assert_eq 8080 "$(json_get machine_config.checks.1.port <<<"$cfg")"
+  assert_eq "[]" "$(json_get warnings <<<"$cfg")" "fly.toml keys flk doesn't use aren't warned about"
+  # ...while a key nobody has still is
+  sed -i 's/^swap_size_mb = .*/swap_size_gb = 1/' "$APP_DIR/flk.toml"
+  assert_contains "$(config | json_get warnings)" "swap_size_gb"
+}

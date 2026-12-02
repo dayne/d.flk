@@ -45,3 +45,18 @@ test_kept_current_as_machines_change() {
     fail "a stopped machine's internal_names still has $APP.internal"
   assert_contains "$(hosts_of "$id1")" "127.0.0.1" "the rest of /etc/hosts kept"
 }
+
+# flk machine hosts-sync (what flk runs after machines change): a running
+# machine whose block was never written, or was lost, gets it again.
+test_hosts_sync_writes_a_missing_block() {
+  local id ip; id=$(machine_id 1); ip=$(machine_ip 1)
+  flk exec -i "$id" -- sed -i '/internal/d' /etc/hosts
+  assert_eq "" "$(line_for "$id" "$ip")" "the block was removed for the test"
+  flk machine hosts-sync
+  assert_eq "" "$(line_for "$id" "$ip")" "flk believes its record: nothing is pushed twice"
+  rm "$FLK_HOME/apps/$APP/machines/$id/hosts.sha"
+  flk machine hosts-sync
+  [[ $(line_for "$id" "$ip") == "$ip $APP.internal "* ]] || fail "hosts-sync didn't write the block: $(hosts_of "$id")"
+  assert_eq 1 "$(hosts_of "$id" | grep -c '^# flk internal hosts')" "one block"
+  [[ -s $FLK_HOME/apps/$APP/machines/$id/hosts.sha ]] || fail "no record of what was written"
+}
