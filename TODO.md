@@ -30,7 +30,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | flkforge #1 | Any `type = "http"` check crashed deploy (NameError) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
 | spaceengineers #1 | The host's free memory in `flk doctor` | done, on main 92c1bdc (`memory` in doctor and its JSON); spaceengineers to confirm |
 | spaceengineers #2 | A backup can't be restored into another app without a file outside flk | open: `volumes restore --from-app APP` or `volumes move --to-app`; the useful part of R4 (remote-design.md) |
-| spaceengineers #3 | A check just before the roll, not only before the build | done on branch `deploy-hooks`: `[deploy] before_roll`, `--no-before-roll`; `flk help remote` says what a cut-off deploy does (and a cut-off build now stops on the peer); spaceengineers to confirm |
+| spaceengineers #3 | A check just before the roll, not only before the build | done, on main 94cf7b5: `[deploy] before_roll`, `--no-before-roll`; `flk help remote` says what a cut-off deploy does (and a cut-off build now stops on the peer); spaceengineers to confirm |
 | gamebus #1 | Backup events with fields, not only a sentence | open |
 | gamebus #2 | A stop that says why | open |
 | gamebus #3 | A follower of another host that notices the host is gone | open (suspected from ssh's defaults, not seen): ServerAlive options on followers |
@@ -92,7 +92,7 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
-- [ ] **`before_roll` and interrupted rolls (branch `deploy-hooks`,
+- [ ] **`before_roll` and interrupted rolls (on main 94cf7b5,
   2026-12-02).** Additive, to tell lazyflk: `flk config show` has
   `before_roll` beside `preflight`; `flk deploy --no-before-roll`; a
   `deploy.failed` event whose detail starts "before_roll failed" (no
