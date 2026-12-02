@@ -2,10 +2,10 @@
 # Verifies package detection, the dnf install command flk-sanity.sh
 # suggests (its PKG table), flk setup, and --fix.
 #
-# TIER=vm because it boots a full microVM (Fedora, ~1GB RAM).
+# Its own tier (tests/run.sh --no-install leaves it out): it boots a full microVM (Fedora, ~1GB RAM).
 # Expect a minute or two after the image build: dnf + install + firecracker/kernel download.
 # Run alone: tests/run.sh 62
-TIER=vm
+TIER=install
 
 setup_file() {
   stage_app install-fedora
