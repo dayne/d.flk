@@ -121,7 +121,8 @@ module Flk
         opts: [["--image IMAGE", "Deploy this image instead of building"],
                ["--no-rollback", "Leave a machine that fails its health checks on the new release (to debug it)"],
                ["--no-backup", "Skip this deploy's [flk.backup] before_deploy backups (and so the volumes' way back)"],
-               ["--no-preflight", "Skip the [deploy] preflight command"]],
+               ["--no-preflight", "Skip the [deploy] preflight command"],
+               ["--no-before-roll", "Skip the [deploy] before_roll command"]],
         summary: "Build the image and roll machines to a new release",
         notes: ["Reads flk.toml / fly.toml in the current directory, or with -a APP the file flk recorded at the app's last launch/deploy, so it works from anywhere.",
                 "Creates machines on the first deploy (count from `flk scale count`, default 1); later deploys stop, update and reboot each machine in turn.",
@@ -130,6 +131,10 @@ module Flk
                 "A udp one can't be waited for: add a [checks] type = \"udp\" (or \"log\") to have the deploy wait for the app.",
                 "With [deploy] preflight = \"CMD\", the deploy first runs CMD on the host in the config's directory (env FLK_APP, " \
                 "FLK_RELEASE = the new version); a non-zero exit stops it before any backup or build, machines unchanged.",
+                "With [deploy] before_roll = \"CMD\", it runs CMD the same way once the image is built, just before the first " \
+                "machine is touched (also FLK_IMAGE, the new image's tag): for what a long build may have changed, such as " \
+                "players joining. A non-zero exit stops the deploy with machines unchanged and no release; the image is kept, " \
+                "so the next deploy's build comes from the cache. `flk releases rollback` runs neither command.",
                 "Warns about flk.toml keys it doesn't know (typos).",
                 "Volumes named in [[mounts]] must exist first: flk volumes create NAME --size 1 (one per machine).",
                 "With [flk.backup] before_deploy, a backup that fails (its verify hook, say) stops the deploy and the machine " \

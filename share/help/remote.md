@@ -72,7 +72,8 @@ holds `flk.toml` to the peer, into `src/APP/` in its flk state dir
 
 - **everything goes**, except `.git` and what `.flkignore` lists (one
   pattern per line, as in `.gitignore`). Hooks run on the peer
-  (`[deploy] preflight`, `[flk.backup] verify` and `pre`/`post`), in that
+  (`[deploy] preflight` and `before_roll`, `[flk.backup] verify` and
+  `pre`/`post`), in that
   copy, so they need the repo's scripts and settings. A gitignored
   `site.env` is sent; add it to `.flkignore` if it must not leave this
   host;
@@ -86,6 +87,26 @@ holds `flk.toml` to the peer, into `src/APP/` in its flk state dir
 Each release made this way records its origin. `flk releases` shows a
 FROM column (`mud@1a2b3c4d5e6f+`: host, commit, `+` for uncommitted
 changes); `--json` has `origin: { host, path, commit, dirty }`.
+
+## When flk here goes away during a deploy
+
+The deploy runs on the peer; flk here only watches it. If flk here is
+killed, or its terminal or the connection closes, the peer's flk is
+stopped (as with any command), and what that means depends on when:
+
+- **during the preflight or the build**: both stop, the build's command
+  too. No release is recorded and no machine was touched. `flk deploy`
+  again starts over; the build's finished steps come from the cache.
+- **during the roll**: it stops where it is, and nothing is put back. A
+  machine already updated stays on the new release; the one being
+  updated may be left stopped; the rest are untouched. A `deploy.failed`
+  event says where each machine was left. Look with `flk status`, then
+  `flk deploy` again (or `flk releases rollback`).
+
+So a deploy that must not be cut short (a long build, a laptop that may
+sleep) is best run in tmux here, or on the peer itself. To stop a deploy
+on purpose, do it before `==> Updating`: with `[deploy] before_roll` a
+check of your own decides at that point (`flk help deploy`).
 
 ## On the peer itself
 

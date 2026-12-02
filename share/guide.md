@@ -206,6 +206,17 @@ To ask whether this flk has a setting, look for its `key` (such as
   the command's last line); `flk deploy --no-preflight` skips it. For
   checks that would otherwise cost a long build: a stale download pin, a
   missing secret file. `flk build` doesn't run it.
+- `[deploy] before_roll = "CMD"` (flk only): the same kind of command, run
+  once the image is built and just before the deploy touches the first
+  machine, with `FLK_APP`, `FLK_RELEASE` and `FLK_IMAGE` (the new image's
+  tag). For what must hold at that moment and may have changed during a
+  long build: nobody on the game server. A non-zero exit stops the deploy
+  (`before_roll failed; machines unchanged`): no release is recorded and
+  no backup taken, and the image is kept as the app's `flk build`, so the
+  next deploy's build comes from the cache. `flk deploy --no-before-roll`
+  skips it. It runs outside flk's lock, so it can call `flk status` or
+  `flk exec`; between it and the first machine's stop there is no build,
+  only a moment. `flk releases rollback` runs neither command.
 - `[flk] internal_hosts = true` (flk only): fly's `.internal` names, from
   `/etc/hosts` rather than DNS. The app's machines get a line per machine
   on this host: `IP APP.internal ID.vm.APP.internal NAME.vm.APP.internal`
@@ -297,11 +308,15 @@ several lines (rsync's, podman's) has them joined with " · ".
 A deploy that fails before it touches a machine (the build, or a check
 before the roll) is a `deploy.failed` whose `release` is the unchanged
 current one and whose `detail` starts with `build failed; machines
-unchanged` (or `deploy failed; ...`); after a failed build, `detail` ends
+unchanged` (or `preflight failed; ...`, `before_roll failed; ...`,
+`deploy failed; ...`); after a failed build, `detail` ends
 with the build's own first error line and `log` names its saved output.
 A health-check failure during the
 roll is a `deploy.failed` for the new release, its `detail` starting with
-`vN failed its health checks`.
+`vN failed its health checks`. A deploy stopped during the roll (Ctrl-C,
+TERM, the flk on another host that sent it going away) is one too:
+`interrupted during the roll (SIGTERM); machines left as they were: ID
+running on vN, ...`. Nothing is put back; `flk deploy` again carries on.
 
 ## Commands
 

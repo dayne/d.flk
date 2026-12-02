@@ -337,11 +337,17 @@ module Flk
 
     # [deploy] preflight (flk only): a host command a deploy runs first, in
     # the config's directory, before any backup or build; nil when unset.
-    def preflight
+    def preflight = deploy_hook("preflight")
+
+    # [deploy] before_roll (flk only): a host command a deploy runs once the
+    # image is built, just before it touches the first machine; nil when unset.
+    def before_roll = deploy_hook("before_roll")
+
+    def deploy_hook(key)
       d = data["deploy"]
-      return nil unless d.is_a?(Hash) && d["preflight"]
-      cmd = d["preflight"]
-      raise Error, "[deploy] preflight must be a command string" unless cmd.is_a?(String) && !cmd.strip.empty?
+      return nil unless d.is_a?(Hash) && d[key]
+      cmd = d[key]
+      raise Error, "[deploy] #{key} must be a command string" unless cmd.is_a?(String) && !cmd.strip.empty?
       cmd
     end
 

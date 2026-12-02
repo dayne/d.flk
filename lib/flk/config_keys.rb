@@ -26,7 +26,7 @@ module Flk
       ["", "build", "table", nil, "How the image is made: [build]."],
       ["", "env", "table", nil, "Environment variables for the app: [env]."],
       ["", "experimental", "table", nil, "cmd and entrypoint overrides: [experimental]."],
-      ["", "deploy", "table", nil, "[deploy] preflight."],
+      ["", "deploy", "table", nil, "[deploy] preflight and before_roll."],
       ["", "vm", "table", nil, "CPUs and memory of each machine: [[vm]] (the first one is used)."],
       ["", "mounts", "table", nil, "Volumes and where they mount: [[mounts]]."],
       ["", "services", "table", nil, "Ports the app listens on and host ports forwarded to them: [[services]]."],
@@ -47,6 +47,9 @@ module Flk
       ["deploy", "preflight", "string", nil,
        "A host command a deploy runs first, in the config's directory, with FLK_APP and FLK_RELEASE; non-zero stops the " \
        "deploy before any backup or build.", :flk],
+      ["deploy", "before_roll", "string", nil,
+       "A host command a deploy runs once the image is built, just before it touches the first machine, with FLK_APP, " \
+       "FLK_RELEASE and FLK_IMAGE; non-zero stops the deploy with machines unchanged.", :flk],
 
       ["vm", "cpus", "integer", 1, "Virtual CPUs."],
       ["vm", "memory", "string", nil, "Memory, as \"1gb\" or \"512mb\" (a bare number is MB)."],

@@ -44,6 +44,7 @@ Change things
   [checks.NAME] type = ...           log|tcp|http|exec|udp|disk: deploys wait for them; failures roll back
   [checks.NAME] interval = "5m"      also while it runs (flk-check.timer); flk status shows the results
   [deploy] preflight = "CMD"         a host check before the build; non-zero stops the deploy
+  [deploy] before_roll = "CMD"       a host check after the build, just before the machines; the same
 
 Data
   flk volumes backup [NAME]          copy to backup_dir (~/.config/flk/host.toml) or --to DIR
