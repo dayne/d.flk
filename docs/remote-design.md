@@ -48,7 +48,11 @@ apps) and `lib/flk/cli/remote.rb` (which host a command goes to).
   peer stops the command when it closes, so a follower (`events -f`)
   killed here doesn't live on there. Measured on nexus: none left after
   an interrupt, a TERM and a kill -9 of the local flk. At a terminal the
-  peer's flk gets a terminal too (`ssh -t`).
+  peer's flk gets a terminal too (`ssh -t`). A deploy is stopped the same
+  way (measured 2026-12-02, `49-remote-cutoff.sh`): in the build, the
+  build goes with it and nothing changed; in the roll it stops where it
+  is and sends `deploy.failed`. A roll that finishes without its client
+  was considered and not built (`flk help remote` says to use tmux).
 - **The sync** is rsync to `FLK_HOME/src/APP/` on the peer: everything
   but `.git` and `.flkignore`'s patterns, `--delete`, the peer's
   `.flk-origin` marker protected. Gitignored files go (hooks read

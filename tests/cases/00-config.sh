@@ -378,7 +378,7 @@ test_config_set_and_unset() {
 # flk's exec and udp checks, and [deploy] preflight (M6 checks).
 test_exec_and_udp_checks() {
   stage_app hello
-  toml_append '' '[deploy]' '  preflight = "test -f flk.toml"' \
+  toml_append '' '[deploy]' '  preflight = "test -f flk.toml"' '  before_roll = "bin/empty --quiet"' \
     '' '[checks.ready]' '  type = "exec"' '  command = "test -d /data"' \
     '' '[checks.tool]' '  type = "exec"' '  command = ["app", "--health"]' '  user = "root"' '  timeout = "3s"' \
     '' '[checks.query]' '  type = "udp"' '  port = 2457' '  send_hex = "FF FF FF FF 54"' '  expect = "^\\\\xFF"' \
@@ -386,6 +386,8 @@ test_exec_and_udp_checks() {
   local cfg; cfg=$(config 2>&1) || fail "config show failed: $cfg"
   assert_eq '["sh","-c","test -d /data"]' "$(json_get machine_config.checks.0.command <<<"$cfg")" "a command string runs with sh -c"
   assert_eq "test -f flk.toml" "$(json_get preflight <<<"$cfg")" "[deploy] preflight"
+  assert_eq "bin/empty --quiet" "$(json_get before_roll <<<"$cfg")" "[deploy] before_roll"
+  assert_eq "[]" "$(json_get warnings <<<"$cfg")" "before_roll is a known key"
   assert_eq 10 "$(json_get machine_config.checks.0.timeout <<<"$cfg")" "exec timeout default"
   assert_eq '["app","--health"]' "$(json_get machine_config.checks.1.command <<<"$cfg")" "a command list as is"
   assert_eq root "$(json_get machine_config.checks.1.user <<<"$cfg")" "exec user"
@@ -464,6 +466,10 @@ test_bad_checks_rejected() {
   toml_append '' '[deploy]' '  preflight = 3'
   out=$(config 2>&1) && fail "config show accepted preflight = 3"
   assert_contains "$out" "preflight must be a command string"
+  stage_app hello
+  toml_append '' '[deploy]' '  before_roll = ""'
+  out=$(config 2>&1) && fail "config show accepted an empty before_roll"
+  assert_contains "$out" "before_roll must be a command string"
 }
 
 # [[mounts]] seed (PLAN M6): only in the mount when it's on; true or false.
@@ -500,7 +506,7 @@ test_config_keys_json() {
     puts [e["table"], e["type"], e["flk_only"]].join(" ")
     e = k["primary_region"]
     puts [e["read"], e["flk_only"]].join(" ")
-    puts k.key?("mounts.seed") && k.key?("deploy.preflight") && k.key?("env.NAME") && k.key?("app")
+    puts k.key?("mounts.seed") && k.key?("deploy.preflight") && k.key?("deploy.before_roll") && k.key?("env.NAME") && k.key?("app")
     # the parser warns about exactly the keys that are not in the list
     Flk::AppConfig.known_keys.each do |sect, names|
       names.each do |n|

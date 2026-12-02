@@ -227,6 +227,12 @@ module Flk
       FileUtils.rm_rf(trial_dir(app_name))
     end
 
+    # Names a release's image as the app's flk build too, so its layers
+    # outlive the release tag (a deploy stopped by before_roll).
+    def keep_as_trial(app_name, tag)
+      system(engine, "tag", "#{repo(app_name)}:#{tag}", "#{repo(app_name)}:#{TRIAL_TAG}", out: File::NULL, err: File::NULL)
+    end
+
     def trial_build(cfg, image_override: nil)
       dir = trial_dir(cfg.app)
       FileUtils.mkdir_p(dir)

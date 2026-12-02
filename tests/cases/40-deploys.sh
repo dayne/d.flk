@@ -161,3 +161,38 @@ test_preflight_stops_the_deploy_before_the_build() {
   assert_contains "$out" "Skipping [deploy] preflight (--no-preflight)"
   wait_mc 60
 }
+
+# [deploy] before_roll: after the build, before the first machine. The
+# preflight passes and leaves a flag, as a player joining during a long
+# build would (../spaceengineers.flk BUGS.flk.md #3).
+test_before_roll_stops_the_deploy_after_the_build() {
+  set_checks '' '[deploy]' '  preflight = "touch players"' \
+    '  before_roll = "echo roll $FLK_APP v$FLK_RELEASE $FLK_IMAGE in $(basename $PWD); test ! -e players || { echo 1 player on >&2; exit 3; }"'
+  local out n pid rel; n=$(flk releases --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')
+  pid=$(flk machine list --json | json_get 0.pid); rel=$(release_of_machine)
+  out=$(flk deploy 2>&1) && fail "deploy went on after a failing before_roll"
+  assert_contains "$out" "Converting image to rootfs" "the build came first"
+  assert_contains "$out" "roll $APP v$((n + 1)) flk.local/$APP:v$((n + 1)) in $(basename "$APP_DIR")" "before_roll env and directory"
+  assert_contains "$out" "before_roll failed (exit 3): 1 player on"
+  assert_contains "$out" "before_roll failed; machines unchanged (still on v$rel); the image was built and is kept"
+  assert_contains "$out" "flk deploy --no-before-roll"
+  [[ $out != *"stopping"* ]] || fail "the deploy stopped a machine after a failing before_roll: $out"
+  assert_eq "$pid" "$(flk machine list --json | json_get 0.pid)" "the machine was never stopped"
+  assert_eq "$n" "$(flk releases --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')" "no release recorded"
+  [[ ! -e $FLK_HOME/apps/$APP/images/v$((n + 1)).ext4 ]] || fail "the rootfs of the release that wasn't made is still there"
+  local tags; tags=$(flk images list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).select { _1["repo"].end_with?("/" + ARGV[0]) }.map { _1["tag"] }.join(" ")' "$APP")
+  assert_contains " $tags " " build " "the image is kept as the app's flk build"
+  [[ " $tags " != *" v$((n + 1)) "* ]] || fail "the release tag stayed: $tags"
+  assert_contains "$(flk events --json -n 5)" "before_roll failed; machines unchanged"
+
+  rm "$APP_DIR/players"
+  sed -i 's/preflight = "touch players"/preflight = "true"/' "$APP_DIR/flk.toml"
+  out=$(flk deploy 2>&1) || fail "deploy failed with a passing before_roll: $out"
+  assert_contains "$out" "==> Before the roll: echo roll"
+  assert_eq "$((n + 1))" "$(release_of_machine)" "the machine is on the new release"
+  wait_mc 60
+  sed -i 's/test ! -e players/false/' "$APP_DIR/flk.toml"
+  out=$(flk deploy --no-before-roll 2>&1) || fail "deploy --no-before-roll failed: $out"
+  assert_contains "$out" "Skipping [deploy] before_roll (--no-before-roll)"
+  wait_mc 60
+}

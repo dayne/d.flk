@@ -122,7 +122,20 @@ module Flk
       Open3.popen2e(*cmd) do |_in, io, wait|
         io.each_line { |l| $stdout.print l; $stdout.flush; tee&.write(l); out << l }
         [out, wait.value]
+      rescue SignalException
+        stop_child(wait)
+        raise
       end
+    end
+
+    # flk is being stopped (TERM from a peer's watchdog or a service
+    # manager, Ctrl-C) while it waits for a command: the command goes too.
+    # Without this a build went on until its step next wrote something,
+    # with flk waiting for it.
+    def stop_child(thread)
+      Process.kill("TERM", thread.pid)
+    rescue SystemCallError
+      nil
     end
 
     def mkfs_ext4(path, size_mb, label:, from_dir: nil)

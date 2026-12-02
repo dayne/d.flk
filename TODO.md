@@ -30,12 +30,12 @@ workflow in its header), and the app's owner confirms. Last checked
 | flkforge #1 | Any `type = "http"` check crashed deploy (NameError) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
 | spaceengineers #1 | The host's free memory in `flk doctor` | done, on main 92c1bdc (`memory` in doctor and its JSON); spaceengineers to confirm |
 | spaceengineers #2 | A backup can't be restored into another app without a file outside flk | open: `volumes restore --from-app APP` or `volumes move --to-app`; the useful part of R4 (remote-design.md) |
-| spaceengineers #3 | A check just before the roll, not only before the build | open: a `[deploy] before_roll` hook; design with gamebus #5. Also to document: what a remote deploy does when its client goes away |
+| spaceengineers #3 | A check just before the roll, not only before the build | done on branch `deploy-hooks`: `[deploy] before_roll`, `--no-before-roll`; `flk help remote` says what a cut-off deploy does (and a cut-off build now stops on the peer); spaceengineers to confirm |
 | gamebus #1 | Backup events with fields, not only a sentence | open |
 | gamebus #2 | A stop that says why | open |
 | gamebus #3 | A follower of another host that notices the host is gone | open (suspected from ssh's defaults, not seen): ServerAlive options on followers |
 | gamebus #4 | "Is this backup worth taking?" as a flk hook | open; one design with minecraft #11 and valheim #7 |
-| gamebus #5 | A deploy hook that runs where `flk deploy` was typed | open; design with spaceengineers #3 |
+| gamebus #5 | A deploy hook that runs where `flk deploy` was typed | open, designed not built: see "Deploy hooks where the command was typed" under Machines |
 | enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
 | minecraft #11 | Backup-age warnings for an app that skips backups on purpose | open; one design with valheim #7 and gamebus #4 (a `checked_at`, or `[flk.backup] warn_days`) |
 | valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | open; with minecraft #11 |
@@ -92,6 +92,12 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **`before_roll` and interrupted rolls (branch `deploy-hooks`,
+  2026-12-02).** Additive, to tell lazyflk: `flk config show` has
+  `before_roll` beside `preflight`; `flk deploy --no-before-roll`; a
+  `deploy.failed` event whose detail starts "before_roll failed" (no
+  machine was touched) or "interrupted during the roll" (machines left
+  where they were).
 - [ ] **Host memory (on main 92c1bdc, 2026-12-02).** Additive, to
   tell lazyflk: `flk doctor --json` has `memory`: `{ total_mb,
   available_mb, machines_mb, running_mb }`, and a `memory` check (always
@@ -420,6 +426,35 @@ must be built in (`=y`).
   kernel (`vmlinux.prev`) so a machine can go back to it.
 
 ## Machines
+
+- [ ] **Deploy hooks where the command was typed** (gamebus #5; designed
+  2026-12-02 with spaceengineers #3, not built: Dayne's call). `[deploy]
+  preflight` and `before_roll` run on the app's host. gamebus wants a
+  command before and one after, on the host where `flk deploy` was
+  typed (tell the hub a planned stop is coming, and that it's over).
+  Proposed: `[deploy] local_before = "CMD"` and `local_after = "CMD"`
+  (not `before`/`after`: next to `before_roll` nobody would guess which
+  host). Run by the flk that was typed at, in the config's directory:
+  for a local app in `cmd_deploy` (skipped when the deploy arrived from
+  another host, `FLK_ORIGIN`), for a remote one in `run_on_peer` around
+  `Peer.run`. `local_before` failing stops the deploy before anything is
+  sent; `local_after` runs whenever `local_before` ran, also after
+  Ctrl-C, with `FLK_DEPLOY_RESULT` = `succeeded` / `failed`. Open
+  points: (1) `rolled_back` and the release number aren't known to the
+  sending host from an exit code: a deploy would need to say them in a
+  way the sender can read (a last JSON line under an env switch, or
+  `flk releases --json` asked after); (2) a killed flk (kill -9, a
+  closed laptop) never runs `local_after`, so a hold in gamebus needs
+  its own timeout anyway; (3) gamebus #2 (a stop that says why) would
+  cover gamebus's own use without any hook, and the `deploy.started` /
+  `deploy.succeeded` / `deploy.failed` events already reach it from both
+  hosts, now also for an interrupted roll.
+- [ ] **A roll that finishes without its client** (idea, 2026-12-02; not
+  asked for). A deploy killed during the roll stops where it is; the
+  machine being updated can be left stopped. It could ignore TERM/HUP
+  from `==> Updating` on and finish (or put the machine back). Today:
+  `deploy.failed` says where machines were left, `flk help remote` says
+  to use tmux.
 
 - [x] **`flk ssh mount`: a running machine's directory mounted on the
   host** (Dayne's idea, 2026-11-17; on main since ed47eab; history.md).

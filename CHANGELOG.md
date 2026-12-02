@@ -33,6 +33,22 @@ so the commit named in each heading is what identifies them.
 - Durations in flk.toml (`interval`, `grace_period`, `timeout`,
   `kill_timeout`) take hours and combined forms: `"1h"`, `"1h30m"`.
   The error for one that can't be read names the forms (enshrouded #6).
+- `[deploy] before_roll = "CMD"`: a host command `flk deploy` runs once
+  the image is built, just before it touches the first machine (env
+  `FLK_APP`, `FLK_RELEASE`, `FLK_IMAGE`). A non-zero exit stops the
+  deploy with machines unchanged and no release; the image is kept, so
+  the next deploy's build comes from the cache. `flk deploy
+  --no-before-roll` skips it; `flk config show` has `before_roll`
+  (spaceengineers #3).
+- Fixed: a deploy stopped by a signal during its build (TERM: the flk on
+  another host that sent it was killed, or a service manager) left the
+  build running until its current step wrote something. The build stops
+  with it now.
+- A deploy stopped by Ctrl-C or TERM during the roll sends a
+  `deploy.failed` event ("interrupted during the roll ...", with where
+  each machine was left), so a `deploy.started` always gets its end.
+  `flk help remote` says what a deploy sent to another host does when
+  the flk that sent it goes away.
 
 ## 0.8.0 (2026-11-25)
 
