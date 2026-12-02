@@ -26,7 +26,13 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
-Nothing yet.
+- `flk doctor` shows the host's memory: total, available, and how much
+  the machines are set to use. In `flk doctor --json` it is `memory`:
+  `{ total_mb, available_mb, machines_mb, running_mb }` (spaceengineers
+  #1). `flk -H PEER doctor` answers "is there room on that host".
+- Durations in flk.toml (`interval`, `grace_period`, `timeout`,
+  `kill_timeout`) take hours and combined forms: `"1h"`, `"1h30m"`.
+  The error for one that can't be read names the forms (enshrouded #6).
 
 ## 0.8.0 (2026-11-25)
 
