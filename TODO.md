@@ -58,6 +58,12 @@ docs/history.md).
 
 ## Setup and host checks
 
+- [ ] **Installing for a user without sudo: two wizards, one launch each**
+  (Dayne, 2026-12-05). Planned, not built: `docs/install-wizard-plan.md`
+  (what is wrong today, what Dayne decided, the order of work, the trial
+  on a remote Ubuntu server). Its step 1, a root-owned copy of the
+  networking script, is a fix by itself: today `flk-net.service` runs
+  the checkout's `setup-host.sh` as root.
 - [ ] **Firewall and distro paths are untested on real hosts.** Only Ubuntu
   with Docker's firewall rules has been run end to end. These were written
   blind and need one pass each on a real host:
