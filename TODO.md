@@ -388,7 +388,13 @@ matches `fib daddr type local`), or only on `bind` addresses (host.toml,
   NAS / a second drive as just another `--to`, or rsync/restic of
   backup_dir; an in-guest `sync`/fsfreeze through `flk exec`.
 - [ ] **Snapshots of machines** (Firecracker snapshot/restore): suspend and
-  sub-second resume.
+  sub-second resume. **Parked by Dayne on 2026-12-05.** Measured and
+  designed, nothing built: `docs/snapshot-design.md` on branch
+  `snapshot-design` (worktree `~/flk-snapshot-design`, not merged). Its
+  "Decided" section has Dayne's answers (no compression in version 1; a
+  snapshot that doesn't fit leaves the machine suspended; `machine stop`
+  on a suspended machine restores then stops; snapshots live in the
+  machine's directory). To pick up: its "Order of work", step 1.
 
 ## Guest kernels
 
