@@ -79,7 +79,7 @@ module Flk
       return if missing.empty?
 
       raise Error.new("missing packages: #{missing.join(', ')}#{' (podman, or docker)' unless eng}",
-                      next_steps: ["#{Packages.install_command(missing)}   (or: sudo #{SETUP_HOST} --packages-only)", "flk setup"])
+                      next_steps: ["#{Util.setup_host_cmd} (it installs them)", "flk setup"])
     end
 
     def setup_post_fixes(o)
@@ -174,7 +174,9 @@ module Flk
       # says (flk check --host follows a check by it); a check that finds
       # several problems repeats its id.
       record = lambda do |id, label, status, hint|
-        results << { "id" => id, "label" => label, "status" => status, "hint" => status == "pass" ? nil : hint }
+        hint = nil if status == "pass"
+        # needs_root: the fix is root's to run (for a user without sudo: an admin's)
+        results << { "id" => id, "label" => label, "status" => status, "hint" => hint, "needs_root" => hint.to_s.include?("sudo ") }
       end
       check = ->(id, label, ok, hint = nil) { record[id, label, ok ? "pass" : "fail", hint] }
       check["kvm", "/dev/kvm read/write", File.readable?("/dev/kvm") && File.writable?("/dev/kvm"),
@@ -288,7 +290,7 @@ module Flk
       else
         ["boot service doesn't wait for #{target} (holding #{dir}; nofail or network mount): " \
          "a reboot could start or stop machines without it",
-         "sudo #{SETUP_HOST} --install-service (regenerates it)"]
+         "#{Util.setup_host_cmd} (regenerates it)"]
       end
     rescue Error, SystemCallError
       nil # no findmnt/systemd: nothing to check
@@ -556,7 +558,7 @@ module Flk
     def boot_service_check(record)
       unit = "/etc/systemd/system/flk-machines.service"
       ok = File.exist?(unit) && system("systemctl", "is-enabled", "--quiet", "flk-machines.service", err: File::NULL)
-      fix = "sudo #{SETUP_HOST} --install-service"
+      fix = Util.setup_host_cmd
       if !ok
         record["boot_service", "boot service: after a reboot the network and machines stay down", "warn", fix]
       elsif !File.exist?("/etc/systemd/system/#{VM::SERVER_UNIT}")

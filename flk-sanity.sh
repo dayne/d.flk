@@ -11,7 +11,8 @@
 # `flk doctor`, whose results are folded into this report.
 #
 # Fix the first failure, re-run, repeat. The usual sequence is:
-#   install packages -> sudo ./setup-host.sh -> log out/in -> flk setup
+#   sudo ./setup-host.sh --user YOU (packages, network, units) -> flk setup
+# Without sudo yourself, each root fix reads "ask an admin to run: ...".
 #
 # Adding a check: write a check_* function that ends in pass/fail/warn/skip,
 # then add "group:function [args]" to CHECKS below.
@@ -114,6 +115,19 @@ add_hint() {
 # ---------- helpers ----------
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Root fixes, worded for who reads them: someone with sudo types them,
+# anyone else hands them to an admin. Not asked of sudo itself (a refused
+# `sudo -n true` is logged as an incident). FLK_NO_SUDO: tests.
+can_sudo() {
+  [[ -z ${FLK_NO_SUDO:-} ]] || return 1
+  [[ $EUID -eq 0 ]] || id -nG | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin'
+}
+root_cmd() { if can_sudo; then echo "sudo $*"; else echo "ask an admin to run: sudo $*"; fi; }
+# The one command that does every root step, with its whole path and who
+# it is for (an admin running it for you must not set the host up for
+# themselves).
+SETUP_CMD=$(root_cmd "$FLK_SRC/setup-host.sh --user $USER")
+
 version_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" == "$2" ]]; }
 
 detect_distro() {
@@ -137,13 +151,16 @@ fail_pkg() { # MESSAGE CMD: fail, and queue CMD's package for the install line
   local p; p=$(pkg_for "$2")
   [[ " ${MISSING_PKGS[*]+"${MISSING_PKGS[*]}"} " == *" $p "* ]] || MISSING_PKGS+=("$p")
   fail "$1" "$(install_cmd "$p")"
+  # not a step of its own: the summary gives one command for all of them
+  ((${#HINTS[@]})) && [[ ${HINTS[-1]} == "$(install_cmd "$p")" ]] && unset 'HINTS[-1]'
+  return 0
 }
 
 install_cmd() {
   case $PKG_MGR in
-    apt)    echo "sudo apt install -y $*" ;;
-    pacman) echo "sudo pacman -S --needed $*" ;;
-    dnf)    echo "sudo dnf install -y $*" ;;
+    apt)    root_cmd "apt install -y $*" ;;
+    pacman) root_cmd "pacman -S --needed $*" ;;
+    dnf)    root_cmd "dnf install -y $*" ;;
     *)      echo "install: $*" ;;
   esac
 }
@@ -186,7 +203,7 @@ check_kvm_module() {
   if [[ -d /sys/module/kvm_intel || -d /sys/module/kvm_amd || $(uname -m) == aarch64 && -d /sys/module/kvm ]]; then
     pass "kvm module loaded"
   else
-    fail "kvm module not loaded" "sudo modprobe kvm_intel  # or kvm_amd"
+    fail "kvm module not loaded" "$(root_cmd modprobe kvm_intel)  # or kvm_amd"
   fi
 }
 
@@ -242,7 +259,7 @@ check_engine() {
   if err=$("$eng" info 2>&1 >/dev/null); then
     pass "container engine: $eng"
   elif [[ $eng == docker ]]; then
-    fail "docker installed but not usable by $USER" "sudo usermod -aG docker $USER (then log out/in), or install podman"
+    fail "docker installed but not usable by $USER" "$(root_cmd usermod -aG docker "$USER") (then log out/in), or install podman"
   else
     # The cause is usually one line (e.g. newuidmap without setuid/caps).
     err=$(grep -E '^Error|level=error' <<<"$err" | tail -1 | sed 's/^time="[^"]*" //')
@@ -252,7 +269,7 @@ check_engine() {
 
 # ---------- checks: host ----------
 check_dev_tun() {
-  [[ -c /dev/net/tun ]] && pass "/dev/net/tun (tap devices)" || fail "/dev/net/tun missing" "sudo modprobe tun"
+  [[ -c /dev/net/tun ]] && pass "/dev/net/tun (tap devices)" || fail "/dev/net/tun missing" "$(root_cmd modprobe tun)"
 }
 
 # setup-host.sh adds you to kvm, but the current login only sees it after re-login.
@@ -263,7 +280,7 @@ check_kvm_group() {
   id -nG | grep -qw kvm && in_session=1
   if ((in_session)); then pass "$USER in kvm group"
   elif ((in_db)); then fail "$USER added to kvm, but this login doesn't have it yet" "log out and back in (or: newgrp kvm)"
-  else warn "$USER not in kvm group yet" "sudo ./setup-host.sh"
+  else warn "$USER not in kvm group yet" "$SETUP_CMD"
   fi
 }
 
@@ -295,7 +312,7 @@ newer_than_record() { [[ -e $1 && $1 -nt $SETUP_RECORD ]]; }
 # flk's nft table accepts bridge traffic, but a DROP on the FORWARD hook from
 # another firewall still wins: VMs boot yet can't reach anything. setup-host.sh
 # punches holes for the bridge; these checks confirm they're there.
-FW_HINT="sudo ./setup-host.sh (allows forwarding on $FLK_BRIDGE)"
+FW_HINT="$SETUP_CMD (allows forwarding on $FLK_BRIDGE)"
 
 check_ufw() {
   have ufw || { skip "ufw not installed"; return; }
@@ -306,7 +323,7 @@ check_ufw() {
     pass "ufw installed but disabled (if you enable it, re-run setup-host.sh)"
   elif [[ $policy == ACCEPT ]]; then
     pass "ufw forward policy ACCEPT"
-  elif rules=$(sudo -n ufw status 2>/dev/null); then
+  elif can_sudo && rules=$(sudo -n ufw status 2>/dev/null); then
     if [[ $(grep -E "on $FLK_BRIDGE" <<<"$rules" | grep -c 'ALLOW FWD') -ge 2 ]]; then
       pass "ufw allows forwarding on $FLK_BRIDGE"
     else
@@ -323,7 +340,7 @@ check_ufw() {
       fail "$REC_DETAIL (checked by root, $REC_DAY)" "$FW_HINT"
     else
       warn "ufw is enabled with forward policy $policy; can't verify $FLK_BRIDGE rules without root" \
-        "sudo ufw status | grep $FLK_BRIDGE  (missing? $FW_HINT)"
+        "$(root_cmd ufw status) | grep $FLK_BRIDGE  (missing? $FW_HINT)"
     fi
   fi
 }
@@ -337,13 +354,13 @@ check_firewalld() {
 
 check_docker_forward() {
   have docker || { skip "docker not installed (no DOCKER-USER rules needed)"; return; }
-  if ! sudo -n iptables -nL DOCKER-USER >/dev/null 2>&1; then
+  if ! can_sudo || ! sudo -n iptables -nL DOCKER-USER >/dev/null 2>&1; then
     record_check docker
     case $REC_STATUS in
       pass) pass "$REC_DETAIL (checked by root, $REC_DAY)" ;;
       fail) fail "$REC_DETAIL (checked by root, $REC_DAY)" "$FW_HINT" ;;
       *)    warn "docker installed; can't verify DOCKER-USER rules without root" \
-              "sudo iptables -nL DOCKER-USER | grep $FLK_BRIDGE  (missing? $FW_HINT)" ;;
+              "$(root_cmd iptables -nL DOCKER-USER) | grep $FLK_BRIDGE  (missing? $FW_HINT)" ;;
     esac
   elif sudo -n iptables -C DOCKER-USER -i "$FLK_BRIDGE" -j ACCEPT 2>/dev/null &&
        sudo -n iptables -C DOCKER-USER -o "$FLK_BRIDGE" -j ACCEPT 2>/dev/null; then
@@ -357,9 +374,9 @@ check_docker_forward() {
 check_port_helper() {
   local h=/usr/local/libexec/flk-ports
   if [[ ! -x $h ]]; then
-    warn "port forwarding not set up (no $h)" "sudo ./setup-host.sh"
+    warn "port forwarding not set up (no $h)" "$SETUP_CMD"
   elif ! sudo -n -l "$h" >/dev/null 2>&1; then
-    warn "$h installed but $USER can't run it via sudo without a password" "sudo ./setup-host.sh"
+    warn "$h installed but $USER can't run it via sudo without a password" "$SETUP_CMD"
   else
     pass "port forwarding helper ($h)"
   fi
@@ -460,13 +477,15 @@ summary() {
     "$(c 32 $N_PASS)" "$(c 31 $N_FAIL)" "$(c 33 $N_WARN)" "$N_SKIP"
   if ((${#MISSING_PKGS[@]})); then
     echo; echo "Install missing packages:"; echo "  $(install_cmd "${MISSING_PKGS[@]}")"
+    echo "  (the host setup installs them too: it is the first step below)"
   fi
   if ((N_FAIL + N_WARN)); then
     # Build deduplicated ordered step list from HINTS (already deduplicated by add_hint).
     # Package install command goes first if packages are missing.
     local -a steps=()
     local pkg_cmd="" h i found
-    ((${#MISSING_PKGS[@]})) && pkg_cmd=$(install_cmd "${MISSING_PKGS[@]}")
+    # missing packages: the host setup installs them, with everything else root does
+    ((${#MISSING_PKGS[@]})) && pkg_cmd=$SETUP_CMD
     [[ -n $pkg_cmd ]] && steps+=("$pkg_cmd")
     for h in "${HINTS[@]+"${HINTS[@]}"}"; do
       found=0

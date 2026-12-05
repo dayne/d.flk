@@ -34,9 +34,9 @@ module Flk
     def install_command(packages, mgr = manager)
       list = packages.uniq.join(" ")
       case mgr
-      when "apt" then "sudo apt install -y #{list}"
-      when "pacman" then "sudo pacman -S --needed #{list}"
-      when "dnf" then "sudo dnf install -y #{list}"
+      when "apt" then Util.root_cmd("apt install -y #{list}")
+      when "pacman" then Util.root_cmd("pacman -S --needed #{list}")
+      when "dnf" then Util.root_cmd("dnf install -y #{list}")
       else "install: #{list}"
       end
     end

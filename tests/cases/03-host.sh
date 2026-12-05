@@ -526,3 +526,40 @@ test_sanity_reads_roots_record() {
   assert_contains "$(run check_docker_forward)" "can't verify DOCKER-USER rules without root"
   rm -rf "$d"
 }
+
+# install.sh, the user's one launch, for a user without sudo: it says what
+# root has to do and hands over one command, waits for root's record, and
+# goes on. Here always without sudo (FLK_NO_SUDO) and without --yes, so it
+# can't change anything; a bridge name nobody has makes the root part "to do".
+test_install_sh_hands_the_root_part_to_an_admin() {
+  local sh="$FLK_SRC/install.sh" out rc=0 d; d=$(mktemp -d)
+  out=$(FLK_NO_SUDO=1 FLK_BRIDGE=flkbr9x FLK_SUBNET=172.31.9 "$sh" --no-wait </dev/null 2>&1) || rc=$?
+  assert_eq 2 "$rc" "exit status when the admin's part is still to do"
+  assert_contains "$out" "flk install: for $USER on $(hostname)"
+  assert_contains "$out" "bridge flkbr9x, 172.31.9.1/24"
+  assert_contains "$out" "You can't use sudo here, so an admin has to run the root part:"
+  assert_contains "$out" "    sudo $FLK_SRC/setup-host.sh --user $USER"
+  assert_contains "$out" "$FLK_SRC/setup-host.sh --plan --user $USER" "the list to send ahead"
+  assert_contains "$out" "Run $sh again when they have."
+  # waiting: it goes on when root's record appears for this user
+  FLK_NO_SUDO=1 FLK_BRIDGE=flkbr9x FLK_SUBNET=172.31.9 FLK_SETUP_RECORD="$d/setup.json" FLK_INSTALL_POLL=1 \
+    "$sh" </dev/null >"$d/out" 2>&1 &
+  local pid=$!
+  wait_until 10 grep -q "Waiting for that" "$d/out" || { kill "$pid" 2>/dev/null; fail "it never waited: $(cat "$d/out")"; }
+  printf '{\n  "schema": 1,\n  "user": "someone-else",\n  "at": "2026-12-05T10:00:00Z",\n}\n' >"$d/setup.json"
+  sleep 3
+  kill -0 "$pid" 2>/dev/null || fail "it went on at a record for another user: $(tail -3 "$d/out")"
+  printf '{\n  "schema": 1,\n  "user": "%s",\n  "at": "2026-12-05T10:05:00Z",\n}\n' "$USER" >"$d/setup.json"
+  rc=0; wait "$pid" || rc=$?
+  out=$(cat "$d/out")
+  assert_contains "$out" "The root part is done (2026-12-05T10:05:00Z)."
+  # the bridge of this test still isn't there, so it says what is left and stops
+  assert_contains "$out" "Some of the root part is still to do:"
+  assert_eq 2 "$rc" "exit status with part of the root work left"
+  # what it refuses
+  out=$("$sh" --sideways 2>&1) && fail "accepted an unknown option"
+  assert_contains "$("$sh" --help)" "--no-wait"
+  # no terminal and no --yes: it never answers its own questions
+  grep -q 'yes=1' <(grep -v -- '--yes|-y)' "$sh") && fail "something other than --yes sets yes"
+  rm -rf "$d"
+}

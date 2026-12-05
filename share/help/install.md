@@ -7,6 +7,19 @@ Get the code first if you haven't already:
 
     git clone https://github.com/dayne/d.flk
 
+**The short way: `{{SRC}}/install.sh`**, as the user who will use flk. It
+lists every step, asks before doing it, and goes from a clean system to
+"ready" in one run. Two steps need root (packages; the host setup):
+
+- with sudo, it runs them for you after showing what they change;
+- without sudo, it prints one command for an admin to run and waits.
+  When they have run it, it carries on by itself. The admin needs to
+  know nothing about flk: the command explains what it is, lists every
+  change, asks before each part, and says how to undo it.
+
+Stopping it is safe; run it again and it goes on from where the host is.
+`--yes` asks nothing. The steps below are the same ones, by hand.
+
 > **Note:** Steps that use `sudo` must be run directly in a terminal.
 > `sudo` requires a TTY to prompt for your password and will fail if
 > invoked from a script runner or pipe that has no terminal.

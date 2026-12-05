@@ -407,7 +407,7 @@ module Flk
       return nil if need <= have
       pool = huge_pool
       want = pool[:total] + (need - have)
-      "needs #{need} free 2M huge pages, #{have} available (pool #{pool[:total]}). Reserve more (root), then retry:\n" \
+      "needs #{need} free 2M huge pages, #{have} available (pool #{pool[:total]}). Reserve more (root#{', so ask an admin to run these' unless Util.sudo?}), then retry:\n" \
         "  sudo sysctl -w vm.nr_hugepages=#{want}\n" \
         "  echo 'vm.nr_hugepages = #{want}' | sudo tee /etc/sysctl.d/60-flk-hugepages.conf\n" \
         "  (check HugePages_Total in /proc/meminfo: on a busy host the kernel may find fewer; a reboot always works)"

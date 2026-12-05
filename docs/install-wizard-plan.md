@@ -1,6 +1,8 @@
 # Installing flk for a user without sudo: plan
 
-**Status: plan, 2026-12-05. Nothing is built.** Reviewed with Dayne that
+**Status: steps 1 to 6 are built (2026-12-05): 1 is on main, 2 to 6 on
+branch `install-wizard`. Step 7, the trial on the Ubuntu server, is next.
+See "As built" at the end for where it differs from the plan.** Reviewed with Dayne that
 day; "Decided" lists what he agreed to. Points marked *(to verify)* are
 my reading of the code, not something I ran.
 
@@ -266,3 +268,34 @@ So on this host the admin's part is the kvm group, the network, the
 helper and the units; no packages. The second experiment of step 0
 (rootless podman for a fresh user) is answered for Ubuntu 26.04: the
 ranges are there.
+
+## As built (2026-12-05)
+
+Where it differs from the order of work above:
+
+- **Parts of the admin's plan:** 1 packages, 2 KVM access, 3 the two
+  root-owned scripts and the sudo rule, 4 the network, 5 the units. A no
+  at a part stops the run there (exit 3); it doesn't skip the part.
+- **A host has one flk user.** `setup-host.sh --user B` on a host set up
+  for A is refused, with both ways on (refresh for A, or `--uninstall`).
+- **"Has sudo" is decided by group** (sudo, wheel, admin), never by
+  asking sudo: a refused `sudo -n true` is logged as an incident, and
+  doctor runs every few minutes. A user with a sudo rule of their own
+  outside those groups reads "ask an admin to run: ...".
+- **`install.sh` asks once for the user's part**, not per step: it is
+  `flk setup --fix`, three small changes in the user's home. The root
+  part asks per part (through `setup-host.sh`).
+- **Without a terminal `install.sh` changes nothing unless `--yes`.**
+  (`setup-host.sh` without a terminal goes on as before, for existing
+  scripts and the boot unit of older installs.)
+- **No re-login in the middle:** a shell that predates the kvm group
+  runs flk through `sg kvm`; the wizard says at the end to log in again.
+  The experiment "a machine boots through flk-tmux.service before a
+  re-login" is still to do, on the trial host.
+- **Not tested here:** `setup-host.sh` as real root past the packages
+  (its questions, the units, the record written by a real run), and
+  `install.sh` past the hand-over. The install VMs have no KVM and no
+  systemd. Covered: the plan, the package install on three distros,
+  `flk-net` up and down in a private network namespace, the record and
+  the checks with stand-ins, the wait and hand-over with a fake record.
+  The trial is where the rest is first run.

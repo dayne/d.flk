@@ -61,6 +61,19 @@ else
   f "sanity ran but gave no failures before install — unexpected"
 fi
 
+# ---------- 1b. install.sh, cold: a user without sudo, nothing installed -----
+# The user's one launch must start on a bare system (bash only, no ruby)
+# and hand the root part over: the packages, and the command for an admin.
+hdr "Step 1b: install.sh as a user without sudo, before anything is installed"
+P=flkplain
+useradd -m -s /bin/bash "$P" || f "could not create $P"
+timeout 120 runuser -l "$P" -c "$FLK_SRC/install.sh --no-wait" </dev/null >/tmp/wizard-cold.out 2>&1; rc=$?
+tail -25 /tmp/wizard-cold.out
+[[ $rc -eq 2 ]] && p "install.sh stopped for the admin's part (exit 2)" || f "install.sh exit $rc, want 2"
+grep -q "sudo $FLK_SRC/setup-host.sh --user $P" /tmp/wizard-cold.out && p "it names the admin's command for $P" || f "no admin command for $P"
+grep -qE "install: .*ruby" /tmp/wizard-cold.out && p "it lists the packages to install" || f "it doesn't list the packages"
+grep -q "You can't use sudo here" /tmp/wizard-cold.out && p "it knows $P has no sudo" || f "it thinks $P has sudo"
+
 # ---------- 2. install packages: the admin part ----------------------------
 # setup-host.sh --packages-only is what someone with root runs; its list
 # and sanity's come from one file (share/packages.tsv), so the packages it

@@ -81,6 +81,22 @@ so the commit named in each heading is what identifies them.
     plan, with the exact commands), so there is no separate install
     step. `--packages-only` does just that. Go and sshfs are optional:
     asked about at a terminal (default no), or `--with go,sshfs`.
+- `install.sh`: one run from a clean system to "ready", as the user who
+  will use flk. It lists the steps and asks before doing them. For the
+  two that need root it runs `sudo setup-host.sh --user YOU` when you
+  have sudo; when you don't, it prints that command for an admin and
+  waits, then carries on by itself once they have run it (`--no-wait`:
+  stop instead). The rest is `flk setup --fix`. A shell opened before
+  you were added to the kvm group is handled (`sg kvm`), so no log-out
+  in the middle. Only `--yes` answers its questions; without a terminal
+  it changes nothing unasked.
+- Root fixes are worded for who reads them, with whole paths and the
+  user's name: `sudo /path/setup-host.sh --user NAME`, or, for a user
+  without sudo (not in sudo, wheel or admin), "ask an admin to run:
+  sudo ...". In `flk doctor`, `flk-sanity.sh` and flk's errors.
+  `flk doctor --json`: `needs_root` on each check. `flk-sanity.sh` no
+  longer makes every missing package a step of its own: the host setup,
+  which installs them, is the one step.
 - At its end `setup-host.sh` checks its own work as root (the ufw route
   rules, firewalld's zone, Docker's `DOCKER-USER` rules, the sudo rule),
   prints the results, and keeps them in `/etc/flk/setup.json`
