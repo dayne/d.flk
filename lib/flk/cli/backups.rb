@@ -259,9 +259,10 @@ module Flk
       { "name" => ref }
     end
 
-    # A backup into a new, unattached volume, with nothing stopped.
-    def restore_as(a, v, b, o)
-      name = volume_name!(o[:as])
+    # A backup into a new, unattached volume, with nothing stopped. from:
+    # the app whose backup it is, when that isn't a (--from-app).
+    def restore_as(a, v, b, o, from: nil)
+      name = volume_name!(o[:as] || v["name"])
       id = "vol_#{SecureRandom.hex(8)}"
       path = o[:path] ? external_path!(o[:path]) : File.join(a.dir, "volumes", "#{id}.ext4")
       raise Error, "#{path} already exists" if File.exist?(path)
@@ -279,19 +280,36 @@ module Flk
       end
       raise Error, "e2fsck found errors it couldn't fix in #{path}" if state == "errors"
       register_volume(a, { "id" => id, "name" => name, "size_gb" => (File.size(path) / 1024.0**3).ceil, "path" => path,
-                           "restored_from" => b["file"] }.merge(o[:path] ? { "external" => true } : {}))
-      puts "Restored #{b['file']} into #{id} (#{name}) in #{(Time.now - t0).round(1)}s#{", at #{path}" if o[:path]}. " \
-           "#{v['name']} wasn't touched."
-      if (config_for(a.name)&.mounts || []).any? { _1["source"] == name }
+                           "restored_from" => b["file"] }.merge(o[:path] ? { "external" => true } : {})
+                                                         .merge(from ? { "restored_from_app" => from.name } : {}))
+      puts "Restored #{b['file']} into #{id} (#{name}) in #{(Time.now - t0).round(1)}s#{", at #{path}" if o[:path]}. " +
+           (from ? "#{from.name} and its #{v['name']} weren't touched." : "#{v['name']} wasn't touched.")
+      source = (config_for(a.name)&.mounts || []).any? { _1["source"] == name }
+      if source
         puts Util.yellow("Note: #{name} is a [[mounts]] source, so the next machine that needs a #{name} volume may attach this one.")
       end
-      next_step("debugfs -R 'ls -l /' #{path}   (look inside)", "flk volumes destroy #{name}   (when done)")
+      return next_step("flk deploy   (a machine takes #{name})", "flk files ls #{name}:/   (look inside)") if from && source
+      next_step(from ? "flk files ls #{name}:/   (look inside)" : "debugfs -R 'ls -l /' #{path}   (look inside)",
+                "flk volumes destroy #{name}   (when done)")
+    end
+
+    # restore --from-app APP: another app's backup becomes a new volume of
+    # this one, inside flk's state, so apps destroy removes it
+    # (../spaceengineers.flk BUGS.flk.md #2: a restore drill in a trial
+    # app needed a file outside flk). APP may be gone; its backups remain.
+    def restore_from_app(a, args, o)
+      raise Error, "--from-app #{o[:from_app]} is this app: leave it out (--as NEW makes a new volume here)" if o[:from_app] == a.name
+      src = App.new(o[:from_app])
+      v = src.exists? ? backup_volume!(src, args[0], allow_gone: true) : { "name" => volume_name!(args[0]) }
+      b = Backup.find!(Backup.root!(o[:to]), src.name, v, args[1])
+      restore_as(a, v, b, o, from: src)
     end
 
     def volumes_restore(args, o)
       raise Error, "restore takes a volume and optionally a backup" unless (1..2).cover?(args.size)
-      raise Error, "--path goes with --as" if o[:path] && !o[:as]
+      raise Error, "--path goes with --as" if o[:path] && !o[:as] && !o[:from_app]
       a = app
+      return restore_from_app(a, args, o) if o[:from_app]
       v = backup_volume!(a, args[0], allow_gone: o[:as])
       b = Backup.find!(Backup.root!(o[:to]), a.name, v, args[1])
       return restore_as(a, v, b, o) if o[:as]

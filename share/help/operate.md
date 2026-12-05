@@ -182,7 +182,9 @@ keeps the replaced image beside it. To test a backup without stopping
 anything: `flk volumes verify NAME` (e2fsck read-only, plus the
 `[flk.backup] verify` hook if set), or `flk volumes restore NAME --as
 NEWNAME`, which copies it into a new volume and leaves everything else as
-it is.
+it is. For a full drill, restore it into a trial app and boot that: `flk
+-a TRIAL volumes restore NAME --from-app APP` makes APP's backup a volume
+of TRIAL (APP isn't touched; `flk apps destroy TRIAL` removes it again).
 
 **Copies off this disk.** A backup on the same disk as the volume doesn't
 survive that disk. Add `backup_copy_to = "/mnt/usb/flk"` (another disk) or

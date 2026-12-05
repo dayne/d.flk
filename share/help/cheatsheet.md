@@ -51,6 +51,7 @@ Data
   flk volumes backups                list them; restore NAME [BACKUP] with the machine stopped
   flk volumes verify [NAME]          check the latest backup (e2fsck -n + verify hook), no stop
   flk volumes restore NAME --as NEW  a backup into a new volume (test a restore, no stop)
+  flk -a TRIAL volumes restore NAME --from-app APP   APP's backup as a volume of TRIAL (a restore drill)
   flk volumes copy [NAME]            latest backup to backup_copy_to (another disk/host)
   flk volumes move NAME --dir DIR    move a volume's file to another disk (machine stopped)
   flk files ls VOL[:PATH]            files in a volume (--backup B: in a backup); cat VOL:PATH

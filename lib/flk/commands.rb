@@ -502,14 +502,20 @@ module Flk
             opts: [BACKUP_TO_OPT,
                    ["--as NEW", "Restore into a new volume NEW instead (no stop, the volume is untouched); " \
                                 "names are lowercase letters, digits and underscores (e.g. world_restored)"],
-                   ["--path FILE", "With --as: create the new volume's image at FILE (flk never deletes it)"]],
+                   ["--path FILE", "With --as: create the new volume's image at FILE (flk never deletes it)"],
+                   ["--from-app APP", "Take the backup from APP's volume NAME, as a new volume of this app (named NAME, or --as NEW)"]],
             summary: "Replace a volume's data with a backup (default: the latest); its machine must be stopped",
             notes: ["BACKUP is a file name from flk volumes backups, or part of it (e.g. its date). " \
                     "The current image is kept beside it as FILE.before-restore-TIME, not deleted.",
                     "--as NEW copies the backup into a new, unattached volume while everything keeps running: " \
-                    "to test a restore, look inside (debugfs), or mount it in another app. " \
+                    "to test a restore or look inside (flk files ls NEW:/). " \
                     "NAME may be a volume that's gone (its backups remain). " \
-                    "If NEW is a [[mounts]] source, the next machine that needs one may attach it."] },
+                    "If NEW is a [[mounts]] source, the next machine that needs one may attach it.",
+                    "--from-app APP is how a backup gets into another app: flk -a TRIAL volumes restore NAME --from-app APP " \
+                    "copies APP's backup of NAME into a new volume of TRIAL (named NAME unless --as), on the same host. " \
+                    "Nothing of APP is stopped or changed, APP may be an app that's gone, and the volume is TRIAL's own: " \
+                    "flk apps destroy TRIAL removes it. For a restore drill: a trial app whose [[mounts]] source is that name, " \
+                    "this command, then flk deploy."] },
           { name: "verify", args: "[ID|NAME...]",
             opts: [BACKUP_TO_OPT, ["--backup BACKUP", "Which backup (default: the latest); part of its file name works"],
                    ["--all", "Every backup of each volume"], JSON_OPT],

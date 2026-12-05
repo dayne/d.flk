@@ -272,3 +272,52 @@ test_move_a_volume_and_back() {
   assert_eq "" "$(flk volumes list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["name"] == "data" }["external"]')" "internal again"
   assert_eq v1 "$(/usr/sbin/debugfs -R 'cat /data.txt' "$(vol_path data)" 2>/dev/null)" "data after moving back"
 }
+
+# restore --from-app: a backup of this app becomes the volume of another,
+# with flk commands only and no file outside flk's state
+# (../spaceengineers.flk BUGS.flk.md #2). The trial app's own volume, so
+# apps destroy removes it.
+test_restore_into_another_app() {
+  local src="$APP" src_dir="$APP_DIR" before out p trial
+  before=$(stat -c %Y "$(vol_path data)")
+  stage_app hello trial; trial="$APP"
+  toml_append '' '[[mounts]]' '  source = "data"' '  destination = "/data"'
+  flk launch --no-deploy >/dev/null
+  out=$(flk volumes restore data --from-app "$src") || fail "restore --from-app failed: $out"
+  assert_contains "$out" "$src and its data weren't touched"
+  assert_contains "$out" "data is a [[mounts]] source"
+  assert_contains "$(tail -n 1 <<<"$out")" "Next: flk deploy"
+  p=$(vol_path data)
+  [[ $p == "$FLK_HOME/apps/$trial/volumes/"* ]] || fail "the new volume isn't in the trial app's state: $p"
+  assert_eq v1 "$(/usr/sbin/debugfs -R 'cat /data.txt' "$p" 2>/dev/null)" "the trial app's volume has the data"
+  assert_contains "$(flk volumes list --json)" "\"restored_from_app\": \"$src\""
+  out=$(flk volumes restore data latest --from-app "$src" --as second) || fail "restore --from-app --as failed: $out"
+  flk volumes list --json | grep -q '"name": "second"' || fail "no volume 'second'"
+  # what it refuses
+  out=$(flk volumes restore data --from-app "$trial" 2>&1) && fail "accepted --from-app naming this app"
+  assert_contains "$out" "is this app"
+  out=$(flk volumes restore data --from-app "flkt-no-such-app-$RUN_ID" 2>&1) && fail "restored from an app with no backups"
+  assert_contains "$out" "no backups of flkt-no-such-app-$RUN_ID/data"
+  out=$(flk volumes restore nosuch --from-app "$src" 2>&1) && fail "restored a volume the app never had"
+  assert_contains "$out" "no backups of $src/nosuch"
+  flk apps destroy "$trial" --yes >/dev/null || fail "apps destroy of the trial app failed"
+  [[ ! -e $p ]] || fail "apps destroy left the restored volume's file: $p"
+  APP="$src" APP_DIR="$src_dir"
+  assert_eq "$before" "$(stat -c %Y "$(vol_path data)")" "the source app's volume is untouched"
+  [[ -n $(backups_json | json_get 0.file) ]] || fail "the source app's backups are gone"
+}
+
+# The app the backup came from may be gone: its backups remain.
+test_restore_from_an_app_that_is_gone() {
+  local keep="$APP" keep_dir="$APP_DIR" gone out
+  stage_app hello gone; gone="$APP"
+  flk launch --no-deploy >/dev/null
+  flk volumes create old --size 1 --from-dir "$WORK/seed-$RUN_ID" >/dev/null
+  flk volumes backup old >/dev/null || fail "backup in the app to destroy failed"
+  flk apps destroy "$gone" --yes >/dev/null
+  APP="$keep" APP_DIR="$keep_dir"
+  out=$(flk volumes restore old --from-app "$gone" --as from_gone) || fail "restore from a destroyed app failed: $out"
+  assert_eq v1 "$(/usr/sbin/debugfs -R 'cat /data.txt' "$(vol_path from_gone)" 2>/dev/null)"
+  flk volumes destroy from_gone >/dev/null
+  rm -rf "${BK:?}/$gone"
+}
