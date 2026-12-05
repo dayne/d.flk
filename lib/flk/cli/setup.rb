@@ -557,6 +557,8 @@ module Flk
       elsif !File.read("/etc/systemd/system/#{VM::SERVER_UNIT}").include?("ExecStartPost=")
         record["boot_service", "#{VM::SERVER_UNIT} predates resuming after a restart: if it's restarted (needrestart after " \
                "an apt upgrade), every machine stays stopped until flk resume", "warn", fix]
+      elsif (problem = net_unit_problem)
+        record["boot_service", problem, "warn", fix]
       elsif (gaps = mount_dirs.filter_map { mount_gap(_1) }).any?
         gaps.each { |problem, how| record["boot_service", problem, "warn", how] }
       else
@@ -564,6 +566,25 @@ module Flk
       end
     rescue SystemCallError
       record["boot_service", "boot service: systemctl not found", "warn", "after a reboot: #{Util.setup_host_cmd} && flk resume"]
+    end
+
+    NET_HELPER = "/usr/local/libexec/flk-net".freeze
+
+    # What root runs for the network at boot must be the root-owned copy
+    # setup-host.sh installs, and that copy must be this flk's. nil when
+    # it is. (Arguments: for tests.)
+    def net_unit_problem(unit = (File.read("/etc/systemd/system/flk-net.service") rescue ""),
+                         installed = (File.read(NET_HELPER) rescue nil),
+                         ours = File.read(File.join(LIBEXEC, "flk-net")))
+      runs = unit[/^ExecStart=-?(\S+)/, 1]
+      if runs != NET_HELPER
+        return "flk-net.service runs #{runs || 'nothing'} as root at every boot: a file in a checkout, " \
+               "which whoever owns the checkout can edit. This flk installs a root-owned copy instead"
+      end
+      v = ->(text) { text.to_s[/^# flk-net version: (\d+)/, 1] }
+      return "#{NET_HELPER} is missing: the network won't come up at boot" unless installed
+      return nil if v[installed] == v[ours]
+      "#{NET_HELPER} (version #{v[installed] || '?'}) isn't this flk's (version #{v[ours]}): the network at boot is the older one"
     end
 
     # Optional: without it machines run, but [[services.ports]] isn't forwarded.

@@ -64,6 +64,11 @@ docs/history.md).
   on a remote Ubuntu server). Its step 1, a root-owned copy of the
   networking script, is a fix by itself: today `flk-net.service` runs
   the checkout's `setup-host.sh` as root.
+- [ ] **After the root-owned `flk-net` is on main** (branch
+  `install-root-copy`, 2026-12-05): `sudo setup-host.sh --install-service`
+  once on mud and on nexus (Dayne); doctor's "boot service" line warns
+  until then. It is step 1 of the install plan (branch `install-wizard`,
+  `docs/install-wizard-plan.md`).
 - [ ] **Firewall and distro paths are untested on real hosts.** Only Ubuntu
   with Docker's firewall rules has been run end to end. These were written
   blind and need one pass each on a real host:

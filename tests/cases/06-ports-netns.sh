@@ -19,3 +19,16 @@ test_per_address_forwarding_in_a_netns() {
   [[ $out == *$'\ndone'* ]] || fail "the netns script didn't finish"
   [[ $out != *FAIL* ]] || fail "$(grep FAIL <<<"$out")"
 }
+
+# flk-net (the bridge, the taps, the table), installed as setup-host.sh
+# does and run for real in the same kind of namespace: up, up again, down.
+test_the_network_script_for_real_in_a_netns() {
+  netns_ok || skip_test "can't make a private network namespace here (podman unshare + unshare -n)"
+  local work="$WORK/netns-net-$RUN_ID" out
+  mkdir -p "$work"
+  out=$(timeout 90 podman unshare unshare -n -m bash "$TESTS/lib/net-netns.sh" "$FLK_SRC" "$work" 2>&1)
+  echo "$out"
+  [[ $out == *$'\ndone'* ]] || fail "the netns script didn't finish"
+  [[ $out != *FAIL* ]] || fail "$(grep FAIL <<<"$out")"
+  rm -rf "$work"
+}
