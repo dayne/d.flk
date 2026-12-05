@@ -241,13 +241,28 @@ Each step is useful by itself and ends with tests. Steps 1 to 3 change
   the rest and is the only step existing hosts must act on.
 - `install-wizard`: steps 2 to 6 and 8, merged after the trial (7).
 
-## Open
+## Decided later (Dayne, 2026-12-05)
 
-- **Step 4's record**: `/etc/flk/setup.json` is a new root-owned file.
-  Agreed, or should the user's checks simply stay "can't verify" with
-  a clearer message?
-- **Waiting in step 6**: wait with a prompt (proposed), or print the
-  command and exit, to be run again?
-- **Who is the admin on the target**: Dayne under another account, or
-  someone else who will read the plan cold? It decides how much the
-  admin part explains.
+- **Step 4's record:** yes, `/etc/flk/setup.json`.
+- **Waiting in step 6:** the user's wizard waits and carries on by
+  itself.
+- **The admin on the target is someone else, who doesn't know flk.** So
+  the admin part explains a lot: what flk is in two lines, why each
+  change is needed, what it does not touch, and how to undo all of it
+  (`--uninstall`). The same text is what `--plan` prints, so the user
+  can send it ahead.
+
+## The target, as found (2026-12-05, read-only over ssh)
+
+`singularity`: Ubuntu 26.04.1 LTS, kernel 7.0.0-43, x86_64, bare metal
+(8 CPUs with vmx/svm, `/dev/kvm` there, group kvm), 16G of memory, 87G
+free on `/`. The flk user is `modzer0`: no sudo, not in kvm, bash, a
+local home, subuid and subgid ranges present. Already installed: ruby,
+tmux, podman (with newuidmap), nftables, fakeroot, curl, e2fsprogs,
+git. Not installed: Go, sshfs, Docker. ufw is installed and disabled; no
+firewalld. No bridge yet. A checkout is at `~/d.flk`. It has tailscale.
+
+So on this host the admin's part is the kvm group, the network, the
+helper and the units; no packages. The second experiment of step 0
+(rootless podman for a fresh user) is answered for Ubuntu 26.04: the
+ranges are there.
