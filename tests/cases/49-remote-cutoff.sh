@@ -27,6 +27,9 @@ peer_deploys() {
 }
 builds() { pgrep -u "$(id -u)" -f -- "build .*flk.local/$APP:" || true; }
 nothing_left() { [[ -z $(peer_deploys)$(builds) ]]; }
+# podman's working containers (a build stopped by a signal leaves its own
+# mounted; flk prints the command and never removes them itself)
+build_containers() { podman ps -a --external --format '{{.ID}} {{.Status}}' 2>/dev/null | awk 'tolower($0) ~ /storage/ { print $1 }' | sort; }
 releases() { flk releases --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size'; }
 
 setup_file() {
@@ -51,6 +54,7 @@ teardown_file() {
 
 test_cut_off_during_the_build_stops_the_build_there() {
   local pid; pid=$(flk machine list --json | json_get 0.pid)
+  local had; had=$(build_containers)
   echo "RUN echo slow-step; sleep 120" >>"$APP_DIR/Dockerfile"
   here_bg deploy
   wait_until 60 said "slow-step" || fail "the build never reached its slow step: $(cat "$R/out.log")"
@@ -58,6 +62,10 @@ test_cut_off_during_the_build_stops_the_build_there() {
   cut_off
   wait_until 15 nothing_left || fail "15s after flk here was killed, on the peer: deploy '$(peer_deploys)' build '$(builds)'"
   assert_contains "$(cat "$R/out.log")" "build stopped; machines unchanged (still on v1)"
+  # the stopped build's containers: removed here, unless another build is running (they'd look the same)
+  local left; left=$(comm -13 <(echo "$had") <(build_containers))
+  assert_contains "$(cat "$R/out.log")" "The interrupted build left"
+  if [[ -n $left ]] && ! pgrep -u "$(id -u)" -f '^(\S*/)?podman build ' >/dev/null; then buildah rm $left >/dev/null 2>&1 || podman rm --force --storage $left >/dev/null 2>&1 || true; fi
   assert_eq "$pid" "$(flk machine list --json | json_get 0.pid)" "the machine was never stopped"
   assert_eq 1 "$(releases)" "no release recorded"
   [[ ! -e $FLK_HOME/apps/$APP/images/v2.ext4 ]] || fail "the rootfs of the release that wasn't made is still there"

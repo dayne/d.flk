@@ -40,6 +40,12 @@ so the commit named in each heading is what identifies them.
   the next deploy's build comes from the cache. `flk deploy
   --no-before-roll` skips it; `flk config show` has `before_roll`
   (spaceengineers #3).
+- `flk -a TRIAL volumes restore NAME [BACKUP] --from-app APP`: another
+  app's backup becomes a new volume of this app (named NAME, or `--as
+  NEW`), inside flk's state, so `flk apps destroy TRIAL` removes it. APP
+  isn't touched and may be an app that's gone. For a restore drill in a
+  trial app, with no file outside flk (spaceengineers #2). The volume
+  records `restored_from_app` (`flk volumes list --json`).
 - Fixed: a deploy stopped by a signal during its build (TERM: the flk on
   another host that sent it was killed, or a service manager) left the
   build running until its current step wrote something. The build stops
