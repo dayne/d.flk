@@ -73,17 +73,13 @@ module Flk
     # Fail before the download, not halfway through (curl) or at the first
     # deploy (the rest).
     def setup_preflight_packages!
-      missing = { "curl" => "curl", "tmux" => "tmux", "mkfs.ext4" => "e2fsprogs", "fakeroot" => "fakeroot" }
-                 .reject { |bin, _| Util.which(bin) }
-                 .values
+      missing = %w[curl tmux mkfs.ext4 fakeroot].reject { Util.which(_1) }.map { Packages.package_for(_1) }
       eng = begin; Image.engine; rescue Error; nil; end
-      missing << "podman (or docker)" unless eng
+      missing << "podman" unless eng
       return if missing.empty?
 
-      sanity = File.join(File.dirname(SHARE), "flk-sanity.sh")
-      raise Error,
-            "missing packages: #{missing.join(', ')}. " \
-            "Run #{sanity} --only packages for the exact install command, then re-run flk setup"
+      raise Error.new("missing packages: #{missing.join(', ')}#{' (podman, or docker)' unless eng}",
+                      next_steps: ["#{Packages.install_command(missing)}   (or: sudo #{SETUP_HOST} --packages-only)", "flk setup"])
     end
 
     def setup_post_fixes(o)
@@ -145,7 +141,7 @@ module Flk
       if o[:json]
         return puts(JSON.pretty_generate("schema" => JSON_SCHEMA, "ok" => ok, "checks" => results,
                                          "services" => services_status, "kernel" => host_kernel,
-                                         "memory" => host_memory))
+                                         "memory" => host_memory, "setup" => host_setup))
       end
       icons = { "pass" => Util.green("✔"), "fail" => Util.red("✘"), "warn" => Util.yellow("!") }
       warns, main = results.partition { _1["status"] == "warn" }
@@ -155,6 +151,18 @@ module Flk
         puts "\nOptional (flk works without these):"
         warns.each { |c| puts "#{icons['warn']} #{c['label']}#{c['hint'] ? "  -> #{c['hint']}" : ''}" }
       end
+    end
+
+    SETUP_RECORD = "/etc/flk/setup.json".freeze
+
+    # What setup-host.sh left when root last ran it: { user, at, version,
+    # checks: { ufw: { status, detail }, ... } }. nil on a host set up
+    # before it wrote one, or when it can't be read.
+    def host_setup(path = ENV["FLK_SETUP_RECORD"] || SETUP_RECORD)
+      r = JSON.parse(File.read(path))
+      { "user" => r["user"], "at" => r["at"], "version" => r["flk_version"], "checks" => r["checks"] }
+    rescue SystemCallError, JSON::ParserError
+      nil
     end
 
     # The guest kernel machines boot from now on: { path, version, sha256 }.
@@ -179,11 +187,11 @@ module Flk
       fc = begin; VM.firecracker_bin; rescue Error; nil; end
       check["firecracker", "firecracker #{fc}", !fc.nil?, "flk setup"]
       check["kernel", "guest kernel #{VM.kernel}", File.exist?(VM.kernel), "flk setup"]
-      { "tmux" => "tmux", "mkfs.ext4" => "e2fsprogs", "fakeroot" => "fakeroot" }.each do |bin, pkg|
-        check["bin:#{bin}", bin, !Util.which(bin).nil?, "install #{pkg}"]
+      %w[tmux mkfs.ext4 fakeroot].each do |bin|
+        check["bin:#{bin}", bin, !Util.which(bin).nil?, Packages.hint(bin)]
       end
       eng = begin; Image.engine; rescue Error; nil; end
-      check["engine", "container engine (#{eng || 'none'})", !eng.nil?, "install podman (or docker)"]
+      check["engine", "container engine (#{eng || 'none'})", !eng.nil?, "#{Packages.hint('podman')} (or docker)"]
       if eng && Image.podman?(eng)
         if Image.short_names_resolve?
           record["short_names", "podman resolves short image names (FROM ruby:3.3)", "pass", nil]

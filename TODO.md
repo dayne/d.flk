@@ -107,6 +107,13 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   2026-12-04).** Additive, to tell lazyflk: `flk volumes restore NAME
   --from-app APP [--as NEW]`; a volume made that way has
   `restored_from_app` beside `restored_from` in `volumes list --json`.
+- [ ] **The host's setup record and root fixes (branch `install-wizard`,
+  2026-12-05).** Additive, to tell lazyflk: `flk doctor --json` has
+  `setup`: `{ user, at, version, checks: { ufw, firewalld, docker,
+  sudoers: { status, detail } } }` or null, and each entry of `checks`
+  has `needs_root` (the fix is root's: for a user without sudo, an
+  admin's). Hints for root fixes now read `sudo /path/setup-host.sh
+  --user NAME`, or "ask an admin to run: ..." without sudo.
 - [ ] **`before_roll` and interrupted rolls (on main 94cf7b5,
   2026-12-02).** Additive, to tell lazyflk: `flk config show` has
   `before_roll` beside `preflight`; `flk deploy --no-before-roll`; a

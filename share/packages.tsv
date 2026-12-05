@@ -1,0 +1,30 @@
+# The commands flk needs on a host, and the package that brings each one,
+# per package manager. One list, read by flk-sanity.sh, setup-host.sh,
+# flk setup and flk doctor (lib/flk/packages.rb). Tab-separated:
+#
+#   command  apt  pacman  dnf  need  what it is for
+#
+# need:
+#   required   flk doesn't work without it
+#   engine     the container engine that builds images: podman, unless
+#              docker is there already
+#   docker     only next to Docker (setup-host.sh adds rules for it)
+#   optional   a feature of flk; offered, never installed unasked
+#
+# Version floors (ruby, e2fsprogs) are flk-sanity.sh's own checks.
+sudo	sudo	sudo	sudo	required	the flk user forwards ports through one sudo rule
+ruby	ruby	ruby	ruby	required	flk itself
+tmux	tmux	tmux	tmux	required	every machine runs in a tmux session
+mkfs.ext4	e2fsprogs	e2fsprogs	e2fsprogs	required	disks for machines and volumes
+fakeroot	fakeroot	fakeroot	fakeroot	required	building a machine's disk from an image without root
+curl	curl	curl	curl	required	downloading Firecracker and the guest kernel
+tar	tar	tar	tar	required	unpacking them, and images
+sha256sum	coreutils	coreutils	coreutils	required	checking the downloads
+cp	coreutils	coreutils	coreutils	required	copying disks (GNU cp)
+ip	iproute2	iproute2	iproute	required	the bridge and tap devices
+nft	nftables	nftables	nftables	required	NAT and port forwards for the machines
+sysctl	procps	procps-ng	procps-ng	required	turning on IPv4 forwarding
+podman	podman	podman	podman	engine	building images from a Dockerfile, without root
+iptables	iptables	iptables	iptables	docker	letting machines through Docker's firewall rules
+go	golang-go	go	golang	optional	flk exec, flk ssh console, and images without /bin/sh
+sshfs	sshfs	sshfs	fuse-sshfs	optional	flk ssh mount: a machine's directory on this host

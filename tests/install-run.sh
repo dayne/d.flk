@@ -61,25 +61,34 @@ else
   f "sanity ran but gave no failures before install — unexpected"
 fi
 
-# ---------- 2. install packages: the command sanity suggested --------------
-# Running sanity's own command is what tests its PKG table (per distro). As
-# root: the user would type it with sudo, which isn't installed yet.
-hdr "Step 2: install packages"
-cmd=$(grep -A1 '^Install missing packages:' /tmp/sanity-pre.out | tail -n +2 | sed 's/^ *//; s/^sudo //')
-case "$PKG_MGR" in
-  apt)    export DEBIAN_FRONTEND=noninteractive; apt-get update -qq 2>&1 | tail -1 ;;
-  pacman) pacman -Sy --noconfirm 2>&1 | tail -1; cmd=${cmd/pacman -S /pacman -S --noconfirm } ;;
-esac
-if [[ $cmd != "$PKG_MGR "* ]]; then
-  f "sanity suggested no $PKG_MGR install command (got: '${cmd}')"
+# ---------- 2. install packages: the admin part ----------------------------
+# setup-host.sh --packages-only is what someone with root runs; its list
+# and sanity's come from one file (share/packages.tsv), so the packages it
+# installs must be the ones sanity told the user were missing.
+hdr "Step 2: install packages (setup-host.sh --packages-only, as root)"
+words() { tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' '; }
+want=$(grep -A1 '^Install missing packages:' /tmp/sanity-pre.out | tail -n +2 | sed -E 's/^ *(sudo )?[a-z-]+ (install|-S)( -y| --needed)* //' | words)
+"$FLK_SRC/setup-host.sh" --plan --user "$U" >/tmp/plan-pre.out 2>&1 || f "setup-host.sh --plan failed: $(tail -2 /tmp/plan-pre.out)"
+OUTS+=(/tmp/plan-pre.out)
+got=$(sed -n 's/^ *install: \(.*[^ ]\) *to do$/\1/p' /tmp/plan-pre.out | head -1 | words)
+if [[ -n $want && $want == "$got" ]]; then
+  p "the plan installs what sanity said was missing ($got)"
 else
-  echo "+ $cmd"
-  if $cmd 2>&1 | tail -3; [[ ${PIPESTATUS[0]} -eq 0 ]]; then
-    p "sanity's install command worked ($cmd)"
-  else
-    f "sanity's install command failed: $cmd"
-  fi
+  f "sanity says '$want' is missing, the plan would install '$got'"
 fi
+grep -q "for user: $U" /tmp/plan-pre.out && p "the plan names $U" || f "the plan doesn't name $U"
+if "$FLK_SRC/setup-host.sh" --packages-only --yes --user "$U" 2>&1 | tee /tmp/pkgs.out | tail -4; [[ ${PIPESTATUS[0]} -eq 0 ]]; then
+  p "setup-host.sh --packages-only installed them"
+else
+  f "setup-host.sh --packages-only failed"
+fi
+OUTS+=(/tmp/pkgs.out)
+grep -q "Packages are done; nothing else was changed" /tmp/pkgs.out && p "it stopped after the packages" || f "it didn't stop after the packages"
+[[ ! -e /usr/local/libexec/flk-net && ! -e /etc/sudoers.d/flk ]] && p "nothing else was installed" || f "--packages-only installed more than packages"
+# (not `... | grep -q`: under pipefail, grep quitting early fails the pipe)
+plan_after=$("$FLK_SRC/setup-host.sh" --plan --user "$U" 2>&1) || true
+grep -q "everything flk needs is installed" <<<"$plan_after" &&
+  p "after it, the plan has no package left to install" || f "the plan still lists packages after the install"
 # archlinux:latest and fedora:latest ship newuidmap/newgidmap without the
 # file capabilities their packages set (cap_setuid, cap_setgid; checked in
 # the packages and the registry layers). Reinstall, so rootless podman works

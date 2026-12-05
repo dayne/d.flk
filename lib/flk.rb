@@ -1,4 +1,5 @@
 require_relative "flk/util"
+require_relative "flk/packages"
 require_relative "flk/toml"
 require_relative "flk/config"
 require_relative "flk/config_keys"

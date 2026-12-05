@@ -21,7 +21,10 @@ Get the code first if you haven't already:
        sudo {{SRC}}/setup-host.sh --user NAME  # kvm group, bridge, taps, NAT, port helper, boot units
 
    NAME is who will use flk (left out: whoever ran sudo). It first shows
-   everything it will change and why, then asks before each part. If
+   everything it will change and why, then asks before each part. Part 1
+   is the missing packages of step 1, so you needn't install them first
+   (`--packages-only` does only that; `--with go,sshfs` adds the optional
+   ones). If
    someone else has to run it for you, `{{SRC}}/setup-host.sh --plan`
    prints the same list without root, to send them.
 

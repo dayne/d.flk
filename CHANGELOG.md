@@ -77,6 +77,22 @@ so the commit named in each heading is what identifies them.
     terminal it behaves as before.
   - The systemd units are part of a plain run now (`--install-service`
     still works and means the same); `--no-service` leaves them out.
+  - It installs the packages flk needs that are missing (part 1 of the
+    plan, with the exact commands), so there is no separate install
+    step. `--packages-only` does just that. Go and sshfs are optional:
+    asked about at a terminal (default no), or `--with go,sshfs`.
+- At its end `setup-host.sh` checks its own work as root (the ufw route
+  rules, firewalld's zone, Docker's `DOCKER-USER` rules, the sudo rule),
+  prints the results, and keeps them in `/etc/flk/setup.json`
+  (root-owned, readable by all; `--uninstall` removes it). A check that
+  fails makes the run fail. `flk-sanity.sh` reads the record where it
+  can't look itself, so a user without sudo no longer gets firewall
+  warnings that never go away; `flk doctor --json` has it as `setup`:
+  `{ user, at, version, checks }`, null before the first such run.
+- One list of the commands flk needs and their package per distro,
+  `share/packages.tsv`, read by `flk-sanity.sh`, `setup-host.sh`, `flk
+  setup` and `flk doctor`. Doctor's fix for a missing command is now the
+  install command for this distro (`sudo apt install -y tmux`).
 
 ### On the host
 

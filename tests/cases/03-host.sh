@@ -378,8 +378,9 @@ test_setup_host_plan_and_who_it_is_for() {
   assert_contains "$(head -n 1 <<<"$out")" "flk host setup, for user: $USER"
   assert_contains "$out" "sudo $sh --uninstall" "how to undo it, with the whole path"
   assert_contains "$out" "$USER ALL=(root) NOPASSWD: /usr/local/libexec/flk-ports" "the sudo rule in full"
-  assert_contains "$out" "1. KVM access"
-  assert_contains "$out" "4. Start at boot"
+  assert_contains "$out" "1. Packages"
+  assert_contains "$out" "2. KVM access"
+  assert_contains "$out" "5. Start at boot"
   assert_contains "$out" "left out (--no-service)"
   [[ $(tail -n 1 <<<"$out") == "Nothing was changed. To do it: sudo $sh --user $USER" ||
      $(tail -n 1 <<<"$out") == "Nothing to do: this host is set up for $USER." ]] || fail "last line: $(tail -n 1 <<<"$out")"
@@ -409,4 +410,119 @@ test_setup_host_plan_and_who_it_is_for() {
     assert_contains "$out" "this host is set up for $other, not nobody"
     assert_contains "$out" "sudo $sh --uninstall"
   fi
+}
+
+# One list of commands and packages (share/packages.tsv) for sanity, the
+# admin part, flk setup and doctor.
+test_one_package_list() {
+  local sh="$FLK_SRC/setup-host.sh" out tsv="$WORK/pk-$RUN_ID.tsv"
+  # the file: six tab-separated fields, a known need, no command twice
+  out=$(grep -v '^#' "$FLK_SRC/share/packages.tsv" | awk -F'\t' 'NF != 6 || $5 !~ /^(required|engine|docker|optional)$/ || seen[$1]++')
+  [[ -z $out ]] || fail "share/packages.tsv has a bad line: $out"
+  # flk reads it
+  out=$(ruby -I"$FLK_SRC/lib" -rflk -e 'P = Flk::Packages
+    puts P.package_for("mkfs.ext4", "apt"), P.package_for("ip", "dnf"), P.package_for("sysctl", "pacman"), P.package_for("nosuch", "apt")
+    puts P.manager("ID=ubuntu\nID_LIKE=debian\n"), P.manager("ID=cachyos\nID_LIKE=arch\n"), P.manager("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"), P.manager("ID=void\n").inspect
+    puts P.install_command(%w[tmux ruby tmux], "apt"), P.install_command(%w[tmux], "pacman"), P.install_command(%w[tmux], nil)
+    puts P.all.count { _1["need"] == "optional" }')
+  assert_eq "e2fsprogs iproute procps-ng nosuch" "$(sed -n 1,4p <<<"$out" | tr '\n' ' ' | sed 's/ $//')" "package names"
+  assert_eq "apt pacman dnf nil" "$(sed -n 5,8p <<<"$out" | tr '\n' ' ' | sed 's/ $//')" "package managers"
+  assert_eq "sudo apt install -y tmux ruby" "$(sed -n 9p <<<"$out")"
+  assert_eq "sudo pacman -S --needed tmux" "$(sed -n 10p <<<"$out")"
+  assert_eq "install: tmux" "$(sed -n 11p <<<"$out")"
+  assert_eq 2 "$(sed -n 12p <<<"$out")" "optional packages (go, sshfs)"
+  # sanity and the plan read the same file: a command that isn't there
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "no-such-cmd-$RUN_ID" pkg-a pkg-p pkg-d required "a test" \
+    ruby ruby ruby ruby required "flk itself" "no-opt-$RUN_ID" opt-a opt-p opt-d optional "an optional test" >"$tsv"
+  out=$(FLK_PACKAGES_TSV="$tsv" "$sh" --plan) || fail "--plan with a package list failed: $out"
+  local pkg; pkg=$(ruby -I"$FLK_SRC/lib" -rflk -e 'puts({ "apt" => "pkg-a", "pacman" => "pkg-p", "dnf" => "pkg-d" }[Flk::Packages.manager] || "pkg-a")')
+  assert_contains "$out" "install: $pkg"
+  assert_contains "$out" "no-such-cmd-$RUN_ID a test" "what the missing command is for"
+  assert_contains "$out" "optional, not installed unless you say so: ${pkg/pkg/opt}"
+  [[ $out != *"install: ruby"* ]] || fail "a command that is there is to be installed"
+  out=$(FLK_PACKAGES_TSV="$tsv" "$sh" --plan --with "no-opt-$RUN_ID")
+  assert_contains "$out" "install: ${pkg/pkg/opt} (--with no-opt-$RUN_ID)"
+  # on this host, set up as it is, nothing is missing
+  assert_contains "$("$sh" --plan)" "everything flk needs is installed"
+  rm -f "$tsv"
+}
+
+# At its end setup-host.sh checks, as root, what the flk user can't look
+# at, and leaves the answers in a record anyone may read. Here: its
+# functions, with stand-ins for ufw, iptables, firewall-cmd and visudo.
+root_record() { # DIR: writes DIR/setup.json; stubs in DIR/bin decide what root "finds"
+  awk '/^(root_check_[a-z]+|write_record|sudoers_line)\(\) \{/,/^}/' "$FLK_SRC/setup-host.sh" >"$1/fn.sh"
+  grep -q '^sudoers_line() {' "$FLK_SRC/setup-host.sh" && grep '^sudoers_line() {' "$FLK_SRC/setup-host.sh" >>"$1/fn.sh"
+  (PATH="$1/bin:$PATH" user=flkuser bridge=flkbr9 subnet=172.31.7 taps=3 min_port=2000 service=1 src=$FLK_SRC
+   helper=/usr/local/libexec/flk-ports sudoers=$1/sudoers record=$1/setup.json
+   chown() { :; }
+   source "$1/fn.sh"; write_record)
+}
+
+test_root_checks_and_the_record() {
+  local d; d=$(mktemp -d); mkdir "$d/bin"
+  printf '#!/bin/sh\nprintf "Status: active\\n\\nAnywhere on flkbr9 ALLOW FWD Anywhere\\nAnywhere ALLOW FWD Anywhere on flkbr9\\n"\n' >"$d/bin/ufw"
+  printf '#!/bin/sh\nexit 1\n' >"$d/bin/iptables"       # no DOCKER-USER chain
+  printf '#!/bin/sh\nexit 1\n' >"$d/bin/firewall-cmd"   # not running
+  printf '#!/bin/sh\nexit 0\n' >"$d/bin/visudo"
+  chmod +x "$d"/bin/*
+  echo "flkuser ALL=(root) NOPASSWD: /usr/local/libexec/flk-ports" >"$d/sudoers"
+  local out; out=$(root_record "$d") || fail "write_record failed with everything in order: $out"
+  assert_contains "$out" "✔ ufw allows forwarding on flkbr9"
+  assert_contains "$out" "- firewalld is not running"
+  assert_contains "$out" "✔ flkuser may run /usr/local/libexec/flk-ports without a password"
+  local r; r=$(ruby -rjson -e 'r = JSON.parse(File.read(ARGV[0]))
+    puts [r["schema"], r["user"], r["flk_version"] == ARGV[1], r["at"].match?(/\A\d{4}-\d\d-\d\dT[\d:]+Z\z/),
+          r["settings"].values_at("bridge", "subnet", "taps", "min_port", "service").join("/"),
+          r["checks"].map { |k, v| "#{k}=#{v["status"]}" }.join(",")].join(" ")' \
+    "$d/setup.json" "$(ruby -I"$FLK_SRC/lib" -rflk -e 'print Flk::VERSION')") || fail "the record isn't JSON: $(cat "$d/setup.json")"
+  assert_eq "1 flkuser true true flkbr9/172.31.7/3/2000/true ufw=pass,firewalld=skip,docker=skip,sudoers=pass" "$r" "the record"
+  # one check per line, for readers without a JSON parser
+  assert_eq 1 "$(grep -c '^ *"ufw": {"status": "pass", "detail": "ufw allows forwarding on flkbr9"},$' "$d/setup.json")"
+  # something wrong: said, recorded, and the run fails
+  printf '#!/bin/sh\necho "Status: active"\n' >"$d/bin/ufw"
+  : >"$d/sudoers"
+  out=$(root_record "$d") && fail "write_record passed with no ufw rules and no sudo rule"
+  assert_contains "$out" "✘ ufw drops forwarded traffic and has no route rules for flkbr9"
+  assert_contains "$(cat "$d/setup.json")" '"sudoers": {"status": "fail"'
+  # flk doctor --json carries it
+  out=$(FLK_SETUP_RECORD="$d/setup.json" "$FLK_BIN" doctor --json)
+  assert_eq flkuser "$(json_get setup.user <<<"$out")"
+  assert_eq fail "$(json_get setup.checks.ufw.status <<<"$out")"
+  assert_eq null "$(FLK_SETUP_RECORD="$d/none.json" "$FLK_BIN" doctor --json | json_get setup)" "no record"
+  rm -rf "$d"
+}
+
+# flk-sanity.sh, for a user without sudo: where `sudo -n` can't look, it
+# reads root's record instead of leaving a warning that never goes away.
+test_sanity_reads_roots_record() {
+  local d; d=$(mktemp -d)
+  echo "ENABLED=yes" >"$d/ufw.conf"; echo 'DEFAULT_FORWARD_POLICY="DROP"' >"$d/ufw"
+  rec() { # STATUS DETAIL [USER]
+    printf '{\n  "schema": 1,\n  "user": "%s",\n  "at": "2026-12-05T10:00:00Z",\n  "checks": {\n    "ufw": {"status": "%s", "detail": "%s"},\n    "docker": {"status": "%s", "detail": "DOCKER-USER says so"}\n  }\n}\n' \
+      "${3:-$USER}" "$1" "$2" "$1" >"$d/setup.json"
+  }
+  run() { # FUNCTION: the check, with no sudo and the commands "installed"
+    (FLK_SETUP_RECORD="$d/setup.json" FLK_UFW_CONF="$d/ufw.conf" FLK_UFW_DEFAULT="$d/ufw" NO_COLOR=1
+     source "$FLK_SRC/flk-sanity.sh"
+     sudo() { return 1; }; have() { true; }
+     "$1")
+  }
+  rec pass "ufw allows forwarding on flkbr0"
+  assert_contains "$(run check_ufw)" "✔ ufw allows forwarding on flkbr0 (checked by root, 2026-12-05)"
+  assert_contains "$(run check_docker_forward)" "✔ DOCKER-USER says so (checked by root, 2026-12-05)"
+  rec fail "ufw drops forwarded traffic and has no route rules for flkbr0"
+  assert_contains "$(run check_ufw)" "✘ ufw drops forwarded traffic"
+  # root looked while ufw was off; it was turned on since
+  rec pass "ufw is installed but not active"
+  assert_contains "$(run check_ufw)" "can't verify"
+  rec pass "ufw allows forwarding on flkbr0"; sleep 1; touch "$d/ufw.conf"
+  assert_contains "$(run check_ufw)" "! ufw was turned on or changed after root checked it (2026-12-05)"
+  # someone else's record, or none: as before
+  rec pass "ufw allows forwarding on flkbr0" someone-else
+  assert_contains "$(run check_ufw)" "can't verify"
+  rm "$d/setup.json"
+  assert_contains "$(run check_ufw)" "can't verify"
+  assert_contains "$(run check_docker_forward)" "can't verify DOCKER-USER rules without root"
+  rm -rf "$d"
 }

@@ -25,6 +25,9 @@ FLK_SRC=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 FLK_BIN="$FLK_SRC/bin/flk"
 FLK_HOME=${FLK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/flk}
 FLK_BRIDGE=${FLK_BRIDGE:-flkbr0}
+# What root checked at the end of setup-host.sh, for a user without sudo.
+SETUP_RECORD=${FLK_SETUP_RECORD:-/etc/flk/setup.json}
+UFW_CONF=${FLK_UFW_CONF:-/etc/ufw/ufw.conf} UFW_DEFAULT=${FLK_UFW_DEFAULT:-/etc/default/ufw}   # (the variables: for tests)
 
 RUBY_MIN=3.0     # endless `def x = ...` methods
 E2FS_MIN=1.43    # mkfs.ext4 -d
@@ -68,23 +71,12 @@ CHECKS=(
 )
 OPTIONAL_GROUPS=" online "   # skipped unless asked for
 
-# command -> "apt|pacman|dnf" package names
-declare -A PKG=(
-  [sudo]="sudo|sudo|sudo"
-  [ruby]="ruby|ruby|ruby"
-  [tmux]="tmux|tmux|tmux"
-  [mkfs.ext4]="e2fsprogs|e2fsprogs|e2fsprogs"
-  [fakeroot]="fakeroot|fakeroot|fakeroot"
-  [curl]="curl|curl|curl"
-  [tar]="tar|tar|tar"
-  [sha256sum]="coreutils|coreutils|coreutils"
-  [cp]="coreutils|coreutils|coreutils"
-  [ip]="iproute2|iproute2|iproute"
-  [nft]="nftables|nftables|nftables"
-  [sysctl]="procps|procps-ng|procps-ng"
-  [iptables]="iptables|iptables|iptables"
-  [podman]="podman|podman|podman"
-)
+# command -> "apt|pacman|dnf" package names, from share/packages.tsv (the
+# list setup-host.sh and flk itself read too)
+declare -A PKG=()
+while IFS=$'\t' read -r _cmd _apt _pacman _dnf _rest; do
+  [[ -n $_cmd && $_cmd != \#* ]] && PKG[$_cmd]="$_apt|$_pacman|$_dnf"
+done < "${FLK_PACKAGES_TSV:-$FLK_SRC/share/packages.tsv}"
 
 # ---------- output + bookkeeping ----------
 declare -i N_PASS=0 N_FAIL=0 N_WARN=0 N_SKIP=0
@@ -283,6 +275,22 @@ check_disk_space() {
     warn "disk: only ${gb}GB free for $FLK_HOME (rootfs images add up)" "free space or set FLK_HOME elsewhere"
 }
 
+# ---------- root's record ----------
+# record_check NAME: sets REC_STATUS (pass, fail, skip or "" when there is
+# no record for this user), REC_DETAIL and REC_DAY from setup-host.sh's
+# record. One check per line there, so sed is enough.
+record_check() {
+  REC_STATUS="" REC_DETAIL="" REC_DAY=""
+  [[ -r $SETUP_RECORD ]] || return 0
+  [[ $(sed -n 's/^ *"user": "\(.*\)",$/\1/p' "$SETUP_RECORD") == "$USER" ]] || return 0
+  local line; line=$(grep -m1 "^ *\"$1\": {" "$SETUP_RECORD") || return 0
+  REC_STATUS=$(sed -n 's/.*"status": "\([a-z]*\)".*/\1/p' <<<"$line")
+  REC_DETAIL=$(sed -n 's/.*"detail": "\([^"]*\)".*/\1/p' <<<"$line")
+  REC_DAY=$(sed -n 's/^ *"at": "\([0-9-]*\)T.*/\1/p' "$SETUP_RECORD")
+}
+# Was FILE changed after root looked?
+newer_than_record() { [[ -e $1 && $1 -nt $SETUP_RECORD ]]; }
+
 # ---------- checks: firewall ----------
 # flk's nft table accepts bridge traffic, but a DROP on the FORWARD hook from
 # another firewall still wins: VMs boot yet can't reach anything. setup-host.sh
@@ -292,8 +300,8 @@ FW_HINT="sudo ./setup-host.sh (allows forwarding on $FLK_BRIDGE)"
 check_ufw() {
   have ufw || { skip "ufw not installed"; return; }
   local enabled policy rules
-  enabled=$(sed -n 's/^ENABLED=//p' /etc/ufw/ufw.conf 2>/dev/null)
-  policy=$(sed -n 's/^DEFAULT_FORWARD_POLICY="\{0,1\}\([A-Z]*\).*/\1/p' /etc/default/ufw 2>/dev/null)
+  enabled=$(sed -n 's/^ENABLED=//p' "$UFW_CONF" 2>/dev/null)
+  policy=$(sed -n 's/^DEFAULT_FORWARD_POLICY="\{0,1\}\([A-Z]*\).*/\1/p' "$UFW_DEFAULT" 2>/dev/null)
   if [[ $enabled != yes ]]; then
     pass "ufw installed but disabled (if you enable it, re-run setup-host.sh)"
   elif [[ $policy == ACCEPT ]]; then
@@ -305,8 +313,18 @@ check_ufw() {
       fail "ufw drops forwarded traffic and has no rules for $FLK_BRIDGE" "$FW_HINT"
     fi
   else
-    warn "ufw is enabled with forward policy $policy; can't verify $FLK_BRIDGE rules without root" \
-      "sudo ufw status | grep $FLK_BRIDGE  (missing? $FW_HINT)"
+    # no sudo here: what root found when it set the host up
+    record_check ufw
+    if [[ $REC_STATUS == pass ]] && newer_than_record "$UFW_CONF"; then
+      warn "ufw was turned on or changed after root checked it ($REC_DAY)" "$FW_HINT"
+    elif [[ $REC_STATUS == pass && $REC_DETAIL != *"not active"* ]]; then
+      pass "$REC_DETAIL (checked by root, $REC_DAY)"
+    elif [[ $REC_STATUS == fail ]]; then
+      fail "$REC_DETAIL (checked by root, $REC_DAY)" "$FW_HINT"
+    else
+      warn "ufw is enabled with forward policy $policy; can't verify $FLK_BRIDGE rules without root" \
+        "sudo ufw status | grep $FLK_BRIDGE  (missing? $FW_HINT)"
+    fi
   fi
 }
 
@@ -320,8 +338,13 @@ check_firewalld() {
 check_docker_forward() {
   have docker || { skip "docker not installed (no DOCKER-USER rules needed)"; return; }
   if ! sudo -n iptables -nL DOCKER-USER >/dev/null 2>&1; then
-    warn "docker installed; can't verify DOCKER-USER rules without root" \
-      "sudo iptables -nL DOCKER-USER | grep $FLK_BRIDGE  (missing? $FW_HINT)"
+    record_check docker
+    case $REC_STATUS in
+      pass) pass "$REC_DETAIL (checked by root, $REC_DAY)" ;;
+      fail) fail "$REC_DETAIL (checked by root, $REC_DAY)" "$FW_HINT" ;;
+      *)    warn "docker installed; can't verify DOCKER-USER rules without root" \
+              "sudo iptables -nL DOCKER-USER | grep $FLK_BRIDGE  (missing? $FW_HINT)" ;;
+    esac
   elif sudo -n iptables -C DOCKER-USER -i "$FLK_BRIDGE" -j ACCEPT 2>/dev/null &&
        sudo -n iptables -C DOCKER-USER -o "$FLK_BRIDGE" -j ACCEPT 2>/dev/null; then
     pass "DOCKER-USER accepts $FLK_BRIDGE traffic"
@@ -479,4 +502,5 @@ main() {
   exit 0
 }
 
-main "$@"
+# (sourced by a test: the functions only)
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"
