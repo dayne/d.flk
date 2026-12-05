@@ -58,6 +58,12 @@ docs/history.md).
 
 ## Setup and host checks
 
+- [ ] **Installing for a user without sudo: two wizards, one launch each**
+  (Dayne, 2026-12-05). Planned, not built: `docs/install-wizard-plan.md`
+  (what is wrong today, what Dayne decided, the order of work, the trial
+  on a remote Ubuntu server). Its step 1, a root-owned copy of the
+  networking script, is a fix by itself: today `flk-net.service` runs
+  the checkout's `setup-host.sh` as root.
 - [ ] **The root-owned `flk-net` is on main (f8da16f)** (was branch
   `install-root-copy`, 2026-12-05): `sudo setup-host.sh --install-service`
   once on mud and on nexus (Dayne); doctor's "boot service" line warns
@@ -101,6 +107,13 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   2026-12-04).** Additive, to tell lazyflk: `flk volumes restore NAME
   --from-app APP [--as NEW]`; a volume made that way has
   `restored_from_app` beside `restored_from` in `volumes list --json`.
+- [ ] **The host's setup record and root fixes (branch `install-wizard`,
+  2026-12-05).** Additive, to tell lazyflk: `flk doctor --json` has
+  `setup`: `{ user, at, version, checks: { ufw, firewalld, docker,
+  sudoers: { status, detail } } }` or null, and each entry of `checks`
+  has `needs_root` (the fix is root's: for a user without sudo, an
+  admin's). Hints for root fixes now read `sudo /path/setup-host.sh
+  --user NAME`, or "ask an admin to run: ..." without sudo.
 - [ ] **`before_roll` and interrupted rolls (on main 94cf7b5,
   2026-12-02).** Additive, to tell lazyflk: `flk config show` has
   `before_roll` beside `preflight`; `flk deploy --no-before-roll`; a

@@ -25,7 +25,10 @@ Things to know:
 - `flk launch` reads `flk.toml` from the current directory; after that,
   `flk -a APP deploy` works from anywhere (flk records the config path).
 - Only `sudo ./setup-host.sh` needs root. Don't run it unless `flk context`
-  or `flk doctor` says to, and ask the user first.
+  or `flk doctor` says to, and ask the user first. `./install.sh` runs it
+  too (through sudo): never start that with `--yes` on a host you weren't
+  asked to set up. For another user: `setup-host.sh --user NAME`;
+  `--plan` shows what it would change, without root.
 
 Working on flk itself:
 

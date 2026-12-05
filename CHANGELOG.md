@@ -64,6 +64,51 @@ so the commit named in each heading is what identifies them.
   unit still runs a checkout's script, and when the installed copy isn't
   this flk's. `FLK_UPLINK` given to `setup-host.sh` is now kept for
   boots too.
+- `setup-host.sh` says who it is for and what it will change before it
+  changes anything, in words for an admin who doesn't know flk:
+  - `--user NAME`: the user flk is set up for (default: whoever ran
+    sudo). Root itself, a name that doesn't exist, and a host already
+    set up for someone else are refused.
+  - `--plan`: only show the plan; needs no root, so the user can send
+    it to the admin.
+  - At a terminal it asks before each part that has something to do
+    (KVM access; the root-owned scripts and the sudo rule; the network;
+    the units). A no stops there. `--yes` asks nothing, and without a
+    terminal it behaves as before.
+  - The systemd units are part of a plain run now (`--install-service`
+    still works and means the same); `--no-service` leaves them out.
+  - It installs the packages flk needs that are missing (part 1 of the
+    plan, with the exact commands), so there is no separate install
+    step. `--packages-only` does just that. Go and sshfs are optional:
+    asked about at a terminal (default no), or `--with go,sshfs`.
+- `install.sh`: one run from a clean system to "ready", as the user who
+  will use flk. It lists the steps and asks before doing them. For the
+  two that need root it runs `sudo setup-host.sh --user YOU` when you
+  have sudo; when you don't, it prints that command for an admin and
+  waits, then carries on by itself once they have run it (`--no-wait`:
+  stop instead). The rest is `flk setup --fix`. A shell opened before
+  you were added to the kvm group is handled (`sg kvm`), so no log-out
+  in the middle. Only `--yes` answers its questions; without a terminal
+  it changes nothing unasked.
+- Root fixes are worded for who reads them, with whole paths and the
+  user's name: `sudo /path/setup-host.sh --user NAME`, or, for a user
+  without sudo (not in sudo, wheel or admin), "ask an admin to run:
+  sudo ...". In `flk doctor`, `flk-sanity.sh` and flk's errors.
+  `flk doctor --json`: `needs_root` on each check. `flk-sanity.sh` no
+  longer makes every missing package a step of its own: the host setup,
+  which installs them, is the one step.
+- At its end `setup-host.sh` checks its own work as root (the ufw route
+  rules, firewalld's zone, Docker's `DOCKER-USER` rules, the sudo rule),
+  prints the results, and keeps them in `/etc/flk/setup.json`
+  (root-owned, readable by all; `--uninstall` removes it). A check that
+  fails makes the run fail. `flk-sanity.sh` reads the record where it
+  can't look itself, so a user without sudo no longer gets firewall
+  warnings that never go away; `flk doctor --json` has it as `setup`:
+  `{ user, at, version, checks }`, null before the first such run.
+- One list of the commands flk needs and their package per distro,
+  `share/packages.tsv`, read by `flk-sanity.sh`, `setup-host.sh`, `flk
+  setup` and `flk doctor`. Doctor's fix for a missing command is now the
+  install command for this distro (`sudo apt install -y tmux`).
 
 ### On the host
 
