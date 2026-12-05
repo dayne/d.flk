@@ -1,6 +1,8 @@
 # Machine snapshots: suspend and resume (design draft)
 
-**Status: draft, 2026-11-24. Nothing is built.** The numbers under
+**Status: parked by Dayne on 2026-12-05, to pick up later. Nothing is
+built.** The design is agreed as far as "Decided" at the end says; start
+at "Order of work", step 1. Drafted 2026-11-24. The numbers under
 "Measured" are from a spike on mud that day, driving Firecracker's
 snapshot API by hand on a `flkt-snap` app; no flk code changed. Points
 marked *(not verified)* come from Firecracker's documentation or from
@@ -317,16 +319,27 @@ use 2. It is tested per app, on a copy, before that app gets the option.
 4. Parked: zstd for long-parked machines, the balloon, suspend when
    idle with wake on connect, huge pages.
 
+## Decided (Dayne, 2026-12-05)
+
+- **Compression:** none in version 1 (not gzip); zstd only later, for
+  long-parked machines.
+- **A snapshot that doesn't fit at boot:** the machine stays suspended
+  and flk says so. It does not boot cold on its own.
+- **`flk machine stop` on a suspended machine:** restore, then stop
+  gracefully. Nothing is lost; it takes a restore and the app's
+  shutdown.
+- **Where snapshots live:** in the machine's directory. No
+  `snapshot_dir`.
+
 ## Open (Dayne)
 
-- **gzip:** the numbers say no, and zstd only later for parked machines.
-  Agreed?
-- **A snapshot that doesn't fit at boot:** leave it suspended and say so
-  (proposed), or boot cold so the service is up?
-- **`flk machine stop` on a suspended machine:** restore and stop
-  gracefully (proposed: nothing is lost, it takes a restore and the
-  app's shutdown), or drop the snapshot?
-- **Which apps get `on_host_stop = "suspend"`**, after step 2 shows how
-  each behaves.
-- **Where snapshots live:** in the machine's directory (proposed), or a
-  `snapshot_dir` on another disk, as `backup_dir` is?
+- **Which apps get `on_host_stop = "suspend"`**, after step 2 of the
+  order of work shows how each behaves.
+
+## Before picking it up
+
+Written against main as of 2026-11-24. Since then main gained remote
+hosts (`-H`, `[flk] host`), checks while running, `[deploy] before_roll`
+and the `deploy.failed` event of an interrupted roll. Read the design
+against those first: a suspended machine on a peer, `flk check` and the
+check timer on a suspended machine, and a deploy to an app with one.
