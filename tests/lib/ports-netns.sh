@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs inside a private network namespace where we're root (podman unshare
-# + unshare -n; see tests/cases/06-ports-netns.sh): loads setup-host.sh's
+# + unshare -n; see tests/cases/06-ports-netns.sh): loads flk-net's
 # real nft table, installs a copy of the real port helper, and checks what
 # connections to the host's addresses reach. Prints "ok ..." / "FAIL ...",
 # then "done".
@@ -19,10 +19,10 @@ ip addr add $lan/24 dev lan0 && ip addr add $vip/24 dev lan0
 ip link add name vbr0 type dummy && ip link set vbr0 up
 for a in 10 11 12 13; do ip addr add $subnet.$a/24 dev vbr0; done
 
-# setup-host.sh's table, as it writes it
-sed -n '/^table ip flk {$/,/^}$/p' "$src/setup-host.sh" |
+# flk-net's table, as it writes it
+sed -n '/^table ip flk {$/,/^}$/p' "$src/libexec/flk-net" |
   sed -e "s/\${subnet}/$subnet/g" -e "s/\${bridge}/$bridge/g" -e "s/\${uplink}/$uplink/g" >"$work/table.nft"
-nft -f "$work/table.nft" || { bad "setup-host.sh's nft table doesn't load"; echo done; exit; }
+nft -f "$work/table.nft" || { bad "flk-net's nft table doesn't load"; echo done; exit; }
 ok "nft table loads"
 helper="$work/flk-ports"
 sed -e "s/@FLK_SUBNET@/$subnet/" -e "s/@FLK_MIN_PORT@/$min_port/" "$src/libexec/flk-ports" >"$helper"
