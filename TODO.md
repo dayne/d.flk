@@ -58,7 +58,7 @@ docs/history.md).
 
 ## Setup and host checks
 
-- [ ] **After the root-owned `flk-net` is on main** (branch
+- [ ] **The root-owned `flk-net` is on main (f8da16f)** (was branch
   `install-root-copy`, 2026-12-05): `sudo setup-host.sh --install-service`
   once on mud and on nexus (Dayne); doctor's "boot service" line warns
   until then. It is step 1 of the install plan (branch `install-wizard`,
