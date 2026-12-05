@@ -1,7 +1,7 @@
 # Installing flk for a user without sudo: plan
 
-**Status: steps 1 to 6 are built (2026-12-05): 1 is on main, 2 to 6 on
-branch `install-wizard`. Step 7, the trial on the Ubuntu server, is next.
+**Status: steps 1 to 6 are built and on main (2026-12-05).
+Step 7, the trial on the Ubuntu server, is next.
 See "As built" at the end for where it differs from the plan.** Reviewed with Dayne that
 day; "Decided" lists what he agreed to. Points marked *(to verify)* are
 my reading of the code, not something I ran.
