@@ -107,7 +107,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   2026-12-04).** Additive, to tell lazyflk: `flk volumes restore NAME
   --from-app APP [--as NEW]`; a volume made that way has
   `restored_from_app` beside `restored_from` in `volumes list --json`.
-- [ ] **The host's setup record and root fixes (branch `install-wizard`,
+- [ ] **The host's setup record and root fixes (on main 6170a95,
   2026-12-05).** Additive, to tell lazyflk: `flk doctor --json` has
   `setup`: `{ user, at, version, checks: { ufw, firewalld, docker,
   sudoers: { status, detail } } }` or null, and each entry of `checks`
