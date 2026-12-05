@@ -18,12 +18,17 @@ Get the code first if you haven't already:
 
 2. **Root setup.**
 
-       sudo {{SRC}}/setup-host.sh --install-service  # kvm group, bridge, taps, NAT, port helper, boot units
+       sudo {{SRC}}/setup-host.sh --user NAME  # kvm group, bridge, taps, NAT, port helper, boot units
+
+   NAME is who will use flk (left out: whoever ran sudo). It first shows
+   everything it will change and why, then asks before each part. If
+   someone else has to run it for you, `{{SRC}}/setup-host.sh --plan`
+   prints the same list without root, to send them.
 
    That's the networking plus the systemd units that recreate it at boot,
    run flk's tmux server, and stop machines gracefully at shutdown and
    resume them at boot. Re-run it after updating flk, or to change an
-   option (it's safe with machines running). Without `--install-service`
+   option (it's safe with machines running). With `--no-service`
    you get the networking only, and a reboot leaves all machines down;
    `flk doctor` warns when the units are missing or out of date.
 

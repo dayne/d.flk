@@ -268,7 +268,7 @@ test_tmux_panes_stay_in_the_server_unit() {
 # sudo owns the checkout). Rendered here into a scratch dir and run with
 # stand-ins for ip, nft and the rest, which log what they were called with.
 render_net() { # DIR [UPLINK]: writes DIR/flk-net as setup-host.sh would
-  awk '/^install_net\(\) \{/,/^}/' "$FLK_SRC/setup-host.sh" >"$1/fn.sh"
+  awk '/^(render|install)_net\(\) \{/,/^}/' "$FLK_SRC/setup-host.sh" >"$1/fn.sh"
   (user=flkuser bridge=flkbr9 subnet=172.31.7 taps=3 uplink=${2:-} src=$FLK_SRC net=$1/flk-net
    chown() { :; }
    source "$1/fn.sh"; install_net) || fail "install_net failed"
@@ -368,4 +368,45 @@ test_doctor_on_what_the_network_unit_runs() {
   assert_contains "$(sed -n 3p <<<"$out")" "(version 6) isn't this flk's (version 7)"
   assert_contains "$(sed -n 4p <<<"$out")" "is missing"
   assert_eq nil "$(sed -n 5p <<<"$out")" "the checkout's file has a version line"
+}
+
+# setup-host.sh says who it is for and what it would change before it
+# changes anything; --plan does only that, without root.
+test_setup_host_plan_and_who_it_is_for() {
+  local sh="$FLK_SRC/setup-host.sh" out
+  out=$("$sh" --plan --no-service) || fail "--plan failed: $out"
+  assert_contains "$(head -n 1 <<<"$out")" "flk host setup, for user: $USER"
+  assert_contains "$out" "sudo $sh --uninstall" "how to undo it, with the whole path"
+  assert_contains "$out" "$USER ALL=(root) NOPASSWD: /usr/local/libexec/flk-ports" "the sudo rule in full"
+  assert_contains "$out" "1. KVM access"
+  assert_contains "$out" "4. Start at boot"
+  assert_contains "$out" "left out (--no-service)"
+  [[ $(tail -n 1 <<<"$out") == "Nothing was changed. To do it: sudo $sh --user $USER" ||
+     $(tail -n 1 <<<"$out") == "Nothing to do: this host is set up for $USER." ]] || fail "last line: $(tail -n 1 <<<"$out")"
+  # settings show in the plan
+  out=$(FLK_BRIDGE=flkbr9x FLK_SUBNET=172.31.9 FLK_TAPS=4 FLK_MIN_PORT=2000 "$sh" --plan) || fail "--plan with settings failed"
+  assert_contains "$out" "bridge flkbr9x, 172.31.9.1/24"
+  assert_contains "$out" "4 tap devices (flktap0 to flktap3)"
+  assert_contains "$out" "ports from 2000 up"
+  [[ $(grep -c 'to do$' <<<"$out") -ge 1 ]] || fail "a bridge that isn't there isn't 'to do'"
+  # who it is for
+  out=$("$sh" 2>&1) && fail "ran without root"
+  assert_contains "$out" "this needs root: sudo $sh"
+  assert_contains "$out" "$sh --plan"
+  out=$("$sh" --plan --user root 2>&1) && fail "accepted root as the flk user"
+  assert_contains "$out" "not for root"
+  out=$("$sh" --plan --user "no-such-user-$RUN_ID" 2>&1) && fail "accepted a user that doesn't exist"
+  assert_contains "$out" "there is no user 'no-such-user-$RUN_ID'"
+  out=$("$sh" --user 2>&1) && fail "accepted --user without a name"
+  out=$("$sh" --sideways 2>&1) && fail "accepted an unknown option"
+  assert_contains "$out" "--user NAME"
+  assert_contains "$("$sh" --help)" "--plan"
+  # a host that is someone else's: refused, with both ways on
+  local other; other=$(sed -n 's/^user="\([^"@]*\)".*/\1/p' /usr/local/libexec/flk-net 2>/dev/null | head -1 || true)
+  [[ -n $other ]] || other=$(sed -n 's/^Environment=.*FLK_USER=\([^ ]*\).*/\1/p' /etc/systemd/system/flk-net.service 2>/dev/null | head -1 || true)
+  if [[ -n $other && $other != nobody ]] && getent passwd nobody >/dev/null; then
+    out=$("$sh" --plan --user nobody 2>&1) && fail "planned a host of $other's for nobody"
+    assert_contains "$out" "this host is set up for $other, not nobody"
+    assert_contains "$out" "sudo $sh --uninstall"
+  fi
 }

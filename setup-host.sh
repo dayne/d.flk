@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
-# setup-host.sh: the only part of flk that needs root.
+# setup-host.sh: the only part of flk that needs root. Run by someone with
+# sudo, for the user who will use flk (who may have no sudo at all).
 #
-#   sudo ./setup-host.sh                    bridge + tap pool + NAT + port forwarding, kvm group
-#                                           (no boot units: a reboot leaves the network down)
-#   sudo ./setup-host.sh --install-service  all of the above, plus the systemd units (networking,
-#                                           flk's tmux server, machines); also the way to upgrade
-#   sudo ./setup-host.sh --down             remove taps, bridge, NAT table
-#   sudo ./setup-host.sh --uninstall        --down, plus remove the port helper, sudoers rule, service
+#   sudo ./setup-host.sh --user NAME      set the host up for NAME: it shows what it will
+#                                         change, asks before each part, then does it
+#   ./setup-host.sh --plan [--user NAME]  only show what it would change (no root needed)
+#   sudo ./setup-host.sh --down           remove taps, bridge, NAT table
+#   sudo ./setup-host.sh --uninstall      remove everything this script made
+#
+#   --user NAME        who flk is for (default: whoever ran sudo)
+#   --yes              don't ask (also how it behaves without a terminal)
+#   --no-service       leave out the systemd units: a reboot then leaves the network down
+#   --install-service  the units too: the default now, kept for older instructions
+#
+# Run again after updating flk, or to change a setting; it is safe with
+# machines running.
 #
 # Env: FLK_BRIDGE (flkbr0)  FLK_SUBNET (172.30.0)  FLK_TAPS (16)  FLK_UPLINK (auto)
 #      FLK_MIN_PORT (1024): lowest host port flk may forward
-# Taps are owned by $SUDO_USER, so firecracker can open them without root.
+#      FLK_USER: as --user
 #
 # The networking itself is libexec/flk-net. This script installs a root-owned
 # copy of it (/usr/local/libexec/flk-net, the settings above written in) and
@@ -28,10 +36,49 @@
 # ports a host process is listening on (e.g. sshd), so a flk.toml can't
 # hijack the host's own services.
 set -euo pipefail
+export PATH="$PATH:/usr/sbin:/sbin" # ip, nft, usermod: not on every user's PATH (--plan)
 
-[[ $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 1; }
-user=${FLK_USER:-${SUDO_USER:-}}
-[[ -n $user ]] || { echo "run via sudo (or set FLK_USER) so taps get the right owner" >&2; exit 1; }
+self=$(readlink -f "$0")
+src=$(dirname "$self")
+usage() { sed -n '2,21p' "$self" | sed 's/^# \{0,1\}//'; }
+die() { echo "setup-host.sh: $*" >&2; exit 1; }
+
+mode=setup service="" plan_only=0 yes=0 opt_user=""
+while (($#)); do
+  case $1 in
+    --user)            [[ -n ${2:-} ]] || die "--user needs a name"; opt_user=$2; shift ;;
+    --user=*)          opt_user=${1#*=} ;;
+    --plan)            plan_only=1 ;;
+    --yes|-y)          yes=1 ;;
+    --install-service) service=1 ;; # the setup first, then the units: one command installs and upgrades
+    --no-service)      service=0 ;;
+    --down)            mode=down ;;
+    --uninstall)       mode=uninstall ;;
+    -h|--help)         usage; exit 0 ;;
+    *)                 usage >&2; exit 1 ;;
+  esac
+  shift
+done
+# flk-net.service of an install from before /usr/local/libexec/flk-net ran
+# this script at boot, for the network only: that still has to work.
+if [[ -z $service ]]; then [[ -n ${INVOCATION_ID:-} ]] && service=0 || service=1; fi
+[[ -t 0 && -t 1 ]] || yes=1
+
+# Who it is for. Only --plan may guess "me"; as root, never a guess beyond
+# who ran sudo, and that name is the first thing printed.
+if ((plan_only)) && [[ $EUID -ne 0 ]]; then
+  user=${opt_user:-${FLK_USER:-$(id -un)}}
+else
+  [[ $EUID -eq 0 ]] || die "this needs root: sudo $self${opt_user:+ --user $opt_user}   (to see what it would do first: $self --plan)"
+  user=${opt_user:-${FLK_USER:-${SUDO_USER:-}}}
+fi
+if [[ $mode == setup ]]; then
+  [[ -n $user ]] || die "say who flk is for: sudo $self --user NAME"
+  getent passwd "$user" >/dev/null || die "there is no user '$user' on this host"
+  [[ $(id -u "$user") -ne 0 ]] || die "flk is set up for an ordinary user, not for root: sudo $self --user NAME"
+else
+  user=${user:-root} # --down and --uninstall remove things whoever they were for
+fi
 
 bridge=${FLK_BRIDGE:-flkbr0}
 subnet=${FLK_SUBNET:-172.30.0}
@@ -41,23 +88,26 @@ min_port=${FLK_MIN_PORT:-1024}
   { echo "FLK_MIN_PORT must be a port number (1-65535)" >&2; exit 1; }
 min_port=$((10#$min_port))
 uplink=${FLK_UPLINK:-} # empty: flk-net finds it at each run
-self=$(readlink -f "$0")
-src=$(dirname "$self")
 helper=/usr/local/libexec/flk-ports
 net=/usr/local/libexec/flk-net
 sudoers=/etc/sudoers.d/flk
 
-# Root-owned copy of libexec/flk-net with the settings written in: what
-# sets the network up now and at every boot. Written to $1 (default: its
-# installed place).
-install_net() {
-  local to=${1:-$net} v
+# libexec/flk-net with the settings written in, on stdout.
+render_net() {
+  local v
   for v in "$user" "$bridge" "$subnet" "$taps" "$uplink" "$src"; do
-    [[ $v != *[\|\&\\]* ]] || { echo "a setting holds a character it can't: $v" >&2; exit 1; }
+    [[ $v != *[\|\&\\]* ]] || { echo "a setting holds a character it can't: $v" >&2; return 1; }
   done
-  mkdir -p "$(dirname "$to")"
   sed -e "s|@FLK_USER@|$user|" -e "s|@FLK_BRIDGE@|$bridge|" -e "s|@FLK_SUBNET@|$subnet|" -e "s|@FLK_TAPS@|$taps|" \
-      -e "s|@FLK_UPLINK@|$uplink|" -e "s|@FLK_BIN@|$src/bin/flk|" "$src/libexec/flk-net" > "$to.new"
+      -e "s|@FLK_UPLINK@|$uplink|" -e "s|@FLK_BIN@|$src/bin/flk|" "$src/libexec/flk-net"
+}
+
+# Root-owned copy of it: what sets the network up now and at every boot.
+# Written to $1 (default: its installed place).
+install_net() {
+  local to=${1:-$net}
+  mkdir -p "$(dirname "$to")"
+  render_net > "$to.new" || exit 1
   chown root:root "$to.new"
   chmod 0755 "$to.new"
   mv "$to.new" "$to"
@@ -73,16 +123,19 @@ down() {
   rm -f "$tmp"
 }
 
+render_ports() { sed -e "s/@FLK_SUBNET@/$subnet/" -e "s/@FLK_MIN_PORT@/$min_port/" "$src/libexec/flk-ports"; }
+sudoers_line() { echo "$user ALL=(root) NOPASSWD: $helper"; }
+
 # Root-owned copy of libexec/flk-ports: sudoers must never point at the repo,
 # which the user can edit.
 install_port_helper() {
   mkdir -p "$(dirname "$helper")"
-  sed -e "s/@FLK_SUBNET@/$subnet/" -e "s/@FLK_MIN_PORT@/$min_port/" "$src/libexec/flk-ports" > "$helper.new"
+  render_ports > "$helper.new"
   chown root:root "$helper.new"
   chmod 0755 "$helper.new"
   mv "$helper.new" "$helper"
   local tmp; tmp=$(mktemp)
-  echo "$user ALL=(root) NOPASSWD: $helper" > "$tmp"
+  sudoers_line > "$tmp"
   visudo -cqf "$tmp" || { rm -f "$tmp"; echo "generated sudoers rule failed validation" >&2; exit 1; }
   install -o root -g root -m 0440 "$tmp" "$sudoers"
   rm -f "$tmp"
@@ -254,42 +307,231 @@ UNIT
   echo "installed and started flk-net.service, flk-tmux.service, flk-machines.service and flk-check.timer"
 }
 
-service=0
-case "${1:-}" in
-  --down) down; exit 0 ;;
-  --install-service) service=1 ;; # the setup below first: it's idempotent, and units and helper go together
-  --uninstall) uninstall; exit 0 ;;
-  "") ;;
-  *) echo "usage: sudo $0 [--down|--install-service|--uninstall]" >&2; exit 1 ;;
+# ---------- what is there now (these work without root, for --plan) ----------
+UNITS="flk-net.service flk-tmux.service flk-machines.service flk-check.service flk-check.timer"
+in_kvm()        { id -nG "$user" | tr ' ' '\n' | grep -qx kvm; }
+bridge_there()  { ip -o -4 addr show dev "$bridge" 2>/dev/null | grep -q " ${subnet}\.1/24"; }
+taps_there()    { local n=0 i; for ((i = 0; i < taps; i++)); do [[ -e /sys/class/net/flktap$i ]] && n=$((n + 1)); done; echo "$n"; }
+forwarding_on() { [[ $(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null) == 1 ]]; }
+net_current()   { [[ -f $net ]] && render_net 2>/dev/null | cmp -s - "$net"; }
+ports_current() { [[ -f $helper ]] && render_ports | cmp -s - "$helper"; }
+units_there()   { local u n=0; for u in $UNITS; do [[ -f /etc/systemd/system/$u ]] && n=$((n + 1)); done; echo "$n"; }
+ufw_enabled()   { [[ $(sed -n 's/^ENABLED=//p' /etc/ufw/ufw.conf 2>/dev/null) == yes ]]; }
+# yes / no / unknown: the rule file is root's to read
+sudoers_state() {
+  if [[ $EUID -eq 0 ]]; then
+    [[ -f $sudoers ]] && grep -qxF "$(sudoers_line)" "$sudoers" && echo yes || echo no
+  elif [[ $user == "$(id -un)" ]] && command -v sudo >/dev/null; then
+    sudo -n -l "$helper" >/dev/null 2>&1 && echo yes || echo no
+  else
+    echo unknown
+  fi
+}
+
+# ---------- the plan ----------
+# One line per change: what, and whether this run makes it. Then why, in
+# words for an admin who has never seen flk. todo_N counts what group N
+# still has to do.
+todo_1=0 todo_2=0 todo_3=0 todo_4=0
+item() { # GROUP STATE TEXT   (STATE: do | update | ok | note)
+  local mark
+  case $2 in
+    do)     mark="to do";         eval "todo_$1=\$((todo_$1 + 1))" ;;
+    update) mark="to update";     eval "todo_$1=\$((todo_$1 + 1))" ;;
+    ok)     mark="there already" ;;
+    *)      printf '      %s\n' "$3"; return ;;
+  esac
+  printf '      %-58s %s\n' "$3" "$mark"
+}
+why() { printf '        %s\n' "$@"; }
+
+plan() {
+  local n
+  cat <<EOF
+flk host setup, for user: $user
+
+  flk runs small virtual machines (Firecracker microVMs) for one user of
+  this host. Day to day that user needs no root. This script is the one
+  part that does: it makes the changes listed here and no others.
+
+  It does not install packages, open any port to the outside, change
+  sshd or existing firewall rules, or start anything that keeps running
+  as root. Everything it makes is removed again by:
+      sudo $self --uninstall
+
+EOF
+  echo "  1. KVM access"
+  if ! getent group kvm >/dev/null; then item 1 note "no group \"kvm\" here: /dev/kvm's own permissions decide"
+  elif in_kvm; then item 1 ok "$user is in the group \"kvm\""
+  else item 1 do "add $user to the group \"kvm\""
+  fi
+  why "Virtual machines need /dev/kvm, which members of that group may open." \
+      "It gives no other rights."
+  [[ -e /dev/kvm ]] || why "! /dev/kvm is missing: enable VT-x/AMD-V in the firmware, or load" "  kvm_intel / kvm_amd. Setup stops here until it is there."
+  echo
+
+  echo "  2. Two root-owned scripts and one sudo rule"
+  if net_current; then item 2 ok "$net"; elif [[ -f $net ]]; then item 2 update "$net"; else item 2 do "$net"; fi
+  if ports_current; then item 2 ok "$helper"; elif [[ -f $helper ]]; then item 2 update "$helper"; else item 2 do "$helper"; fi
+  case $(sudoers_state) in
+    yes) item 2 ok "$sudoers" ;;
+    no)  item 2 do "$sudoers" ;;
+    *)   item 2 do "$sudoers (can't be read without root)" ;;
+  esac
+  printf '          %s\n' "$(sudoers_line)"
+  why "flk-net makes the network of part 3, now and at each boot." \
+      "flk-ports is the only thing $user may run as root, and without a" \
+      "password. It does two things: forward a host port to one of their" \
+      "machines (ports from $min_port up, never one a service of this host" \
+      "listens on, only to addresses in ${subnet}.0/24), and start the" \
+      "service that holds their machines (part 4)." \
+      "Both are copies owned by root: $user can't change what root runs."
+  echo
+
+  echo "  3. A private network for the machines"
+  if bridge_there; then item 3 ok "bridge $bridge, ${subnet}.1/24"; else item 3 do "bridge $bridge, ${subnet}.1/24"; fi
+  n=$(taps_there)
+  if ((n == taps)); then item 3 ok "$taps tap devices (flktap0 to flktap$((taps - 1))), owned by $user"
+  else item 3 do "$taps tap devices (flktap0 to flktap$((taps - 1))), owned by $user"; fi
+  if forwarding_on; then item 3 ok "net.ipv4.ip_forward = 1"; else item 3 do "net.ipv4.ip_forward = 1 (it is 0 now)"; fi
+  if bridge_there; then item 3 note "nftables table \"ip flk\": loaded again as it is"
+  else item 3 do "nftables table \"ip flk\""; fi
+  if ufw_enabled; then item 3 note "ufw is active: two rules, \"route allow in/out on $bridge\""
+  elif command -v ufw >/dev/null; then item 3 note "ufw is installed but not active: nothing added to it"; fi
+  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    item 3 note "firewalld is running: $bridge goes into its \"trusted\" zone"; fi
+  if command -v docker >/dev/null; then item 3 note "Docker is here: two ACCEPT rules for $bridge in DOCKER-USER"; fi
+  why "Each machine gets one tap device on the bridge and an address in" \
+      "${subnet}.0/24. The table is flk's own: it lets those addresses" \
+      "reach the internet through this host (NAT) and holds the port" \
+      "forwards of part 2. No other table, chain or interface is changed," \
+      "and nothing listens on the bridge."
+  bridge_there && why "With machines running: they keep running; port forwards drop for a" "moment while the table is loaded."
+  echo
+
+  echo "  4. Start at boot (systemd)"
+  if ((service)); then
+    n=$(units_there)
+    if ((n == 5)) && ! grep -qxF "ExecStart=$net up" /etc/systemd/system/flk-net.service; then
+      item 4 update "flk-net.service, and the 4 other units written again"
+      why "! flk-net.service here runs a script out of a checkout as root at" \
+          "  every boot ($(sed -n 's/^ExecStart=//p' /etc/systemd/system/flk-net.service))." \
+          "  It is replaced by the root-owned copy of part 2."
+    elif ((n == 5)); then item 4 note "5 units in /etc/systemd/system: there, written again and reloaded"
+    else item 4 do "5 units in /etc/systemd/system, enabled and started"; fi
+    why "flk-net.service       part 3 at boot (root, runs $net)" \
+        "flk-tmux.service      a tmux server as $user; the machines run inside it" \
+        "flk-machines.service  as $user: starts their machines at boot, stops" \
+        "                      them cleanly at shutdown" \
+        "flk-check.timer       as $user, every minute: flk's own health checks" \
+        "Only flk-net runs as root, once at boot and once at shutdown."
+  else
+    item 4 note "left out (--no-service): after a reboot the network is down until"
+    item 4 note "this script runs again"
+  fi
+  echo
+}
+
+# ---------- doing it ----------
+# Asks before a part that has something to do. No stops the run there:
+# what came before is done, nothing after it is touched.
+confirm() { # N TITLE
+  local todo; eval "todo=\$todo_$1"
+  ((todo)) || return 0
+  ((yes)) && return 0
+  local answer
+  read -r -p "Part $1, $2: do it now? [Y/n] " answer </dev/tty || answer=n
+  case ${answer,,} in
+    ""|y|yes) return 0 ;;
+  esac
+  echo
+  echo "Stopped before part $1. The parts before it are done; nothing after was changed."
+  echo "To go on later, run this again: sudo $self --user $user"
+  exit 3
+}
+
+# Who this host is set up for now, if anyone: the installed network script
+# says, or the unit of an install from before there was one.
+current_user() {
+  local u=""
+  [[ -f $net ]] && u=$(sed -n 's/^user="\([^"@]*\)".*/\1/p' "$net" | head -1)
+  [[ -n $u ]] || u=$(sed -n 's/^Environment=.*FLK_USER=\([^ ]*\).*/\1/p' /etc/systemd/system/flk-net.service 2>/dev/null | head -1 || true)
+  echo "$u"
+}
+
+case $mode in
+  down)      [[ $EUID -eq 0 ]] || die "this needs root"; down; exit 0 ;;
+  uninstall) [[ $EUID -eq 0 ]] || die "this needs root"; uninstall; exit 0 ;;
 esac
 
-# KVM access
-[[ -e /dev/kvm ]] || { echo "/dev/kvm missing: enable VT-x/AMD-V and load kvm_intel or kvm_amd" >&2; exit 1; }
-added_kvm=0
-if getent group kvm >/dev/null && ! id -nG "$user" | grep -qw kvm; then
-  usermod -aG kvm "$user"; added_kvm=1
-  echo "added $user to group kvm (log out/in, or: newgrp kvm)"
+# One host, one flk user: the taps, the sudo rule and the units are theirs.
+# Setting it up for someone else by accident is what --user is there to stop.
+was=$(current_user)
+if [[ -n $was && $was != "$user" ]]; then
+  echo "setup-host.sh: this host is set up for $was, not $user." >&2
+  echo "  The tap devices, the sudo rule and the units are ${was}'s, and a host has one flk user." >&2
+  echo "  To refresh it for $was:  sudo $self --user $was" >&2
+  echo "  To move it to $user:  sudo $self --uninstall   (stops ${was}'s machines' network), then this again" >&2
+  exit 1
 fi
 
+plan
+if ((plan_only)); then
+  if ((todo_1 + todo_2 + todo_3 + todo_4)); then
+    echo "Nothing was changed. To do it: sudo $self --user $user"
+  else
+    echo "Nothing to do: this host is set up for $user."
+  fi
+  exit 0
+fi
+if ! ((yes)); then
+  echo "Nothing has been changed yet."
+  if ! ((todo_1 + todo_2 + todo_3 + todo_4)); then
+    # nothing to ask about part by part, and still not a run without a yes
+    read -r -p "Everything is there already. Write it all again anyway (as after an update of flk)? [Y/n] " answer </dev/tty || answer=n
+    case ${answer,,} in ""|y|yes) ;; *) echo "Nothing was changed."; exit 3 ;; esac
+  fi
+fi
+echo
+
+# 1. KVM access
+[[ -e /dev/kvm ]] || die "/dev/kvm missing: enable VT-x/AMD-V and load kvm_intel or kvm_amd"
+added_kvm=0
+if getent group kvm >/dev/null && ! in_kvm; then
+  confirm 1 "KVM access"
+  usermod -aG kvm "$user"; added_kvm=1
+  echo "✔ added $user to group kvm"
+fi
+
+# 2. the root-owned scripts and the sudo rule
+confirm 2 "the two scripts and the sudo rule"
 install_net
 # the helper before the network: bringing that up refills the port map through it
 install_port_helper
+echo "✔ ${net}"
+echo "✔ port helper: ${helper} (sudo no-password for ${user})"
+
+# 3. the network
+confirm 3 "the network"
 "$net" up
 
-echo "✔ port helper: ${helper} (sudo no-password for ${user})"
+# 4. the units
 if ((service)); then
+  confirm 4 "start at boot"
   install_service
-elif [[ -f /etc/systemd/system/flk-net.service ]]; then
+elif [[ -f /etc/systemd/system/flk-net.service && -z ${INVOCATION_ID:-} ]]; then
   # the network's settings are in its installed copy now, but the other
   # units keep the ones they were installed with (FLK_TAPS...), and an
   # older flk-net.service still runs this checkout's script
-  echo "! boot units not refreshed; to bring them up to date: sudo $0 --install-service"
+  echo "! boot units not refreshed; to bring them up to date: sudo $self --user $user"
 fi
+
 echo ""
+echo "Done: this host is set up for $user."
 if ((added_kvm)); then
-  echo "Next: log out and back in (kvm group), then: ${src}/bin/flk setup --fix"
+  echo "Next, as $user (no root): log out and back in (for the kvm group), then: ${src}/bin/flk setup --fix"
 else
-  echo "Next: ${src}/bin/flk setup --fix"
+  echo "Next, as $user (no root): ${src}/bin/flk setup --fix"
 fi
-[[ -f /etc/systemd/system/flk-machines.service ]] ||
-  echo "Also, so machines come back after a reboot: sudo $0 --install-service"
+((service)) || [[ -f /etc/systemd/system/flk-machines.service ]] ||
+  echo "Also, so machines come back after a reboot: sudo $self --user $user   (without --no-service)"

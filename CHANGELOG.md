@@ -64,6 +64,19 @@ so the commit named in each heading is what identifies them.
   unit still runs a checkout's script, and when the installed copy isn't
   this flk's. `FLK_UPLINK` given to `setup-host.sh` is now kept for
   boots too.
+- `setup-host.sh` says who it is for and what it will change before it
+  changes anything, in words for an admin who doesn't know flk:
+  - `--user NAME`: the user flk is set up for (default: whoever ran
+    sudo). Root itself, a name that doesn't exist, and a host already
+    set up for someone else are refused.
+  - `--plan`: only show the plan; needs no root, so the user can send
+    it to the admin.
+  - At a terminal it asks before each part that has something to do
+    (KVM access; the root-owned scripts and the sudo rule; the network;
+    the units). A no stops there. `--yes` asks nothing, and without a
+    terminal it behaves as before.
+  - The systemd units are part of a plain run now (`--install-service`
+    still works and means the same); `--no-service` leaves them out.
 
 ### On the host
 
