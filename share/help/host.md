@@ -4,8 +4,10 @@ What's safe to do on the host, and what stops machines.
 
 **flk's services.** Three systemd units and a timer, from
 `sudo {{SRC}}/setup-host.sh --install-service`:
-- `flk-net.service`: the bridge, the tap pool and the nft rules. Its stop
-  removes them (`setup-host.sh --down`) from under running machines:
+- `flk-net.service`: the bridge, the tap pool and the nft rules, by running
+  `/usr/local/libexec/flk-net` (a root-owned copy `setup-host.sh` installs,
+  never a file in the checkout). Its stop
+  removes them (`flk-net down`) from under running machines:
   `flk stop-all` before restarting it, `flk resume` after.
 - `flk-tmux.service`: flk's tmux server; every machine runs in it.
   Stopping it stops every machine gracefully; restarting it (needrestart

@@ -188,12 +188,21 @@ test_install_service_units_verify() {
   local d; d=$(mktemp -d)
   awk '/^install_service\(\) \{/,/^}/' "$FLK_SRC/setup-host.sh" |
     sed -e "s|/etc/systemd/system|$d|g" -e '/^  systemctl /d' >"$d/fn.sh"
-  (user=$USER bridge=flkbr0 subnet=172.30.0 taps=16 min_port=1024 src=$FLK_SRC self=$FLK_SRC/setup-host.sh
+  (user=$USER bridge=flkbr0 subnet=172.30.0 taps=16 min_port=1024 src=$FLK_SRC self=$FLK_SRC/setup-host.sh net=/usr/local/libexec/flk-net
    sudo() { shift 3; "$@"; } # sudo -u USER -H CMD...
    source "$d/fn.sh"; install_service >/dev/null) || fail "install_service failed"
   local out; out=$(cd "$d" && systemd-analyze verify ./flk-tmux.service ./flk-machines.service ./flk-check.service ./flk-check.timer 2>&1 |
     grep -v -e CPUAccounting -e 'flk-net.service' || true)
   [[ -z $out ]] || fail "systemd-analyze verify: $out"
+  # root runs nothing from the checkout: the network unit runs the installed
+  # copy, and every unit that runs bin/flk does so as the user
+  assert_eq "ExecStart=/usr/local/libexec/flk-net up" "$(grep '^ExecStart=' "$d/flk-net.service")" "flk-net.service ExecStart"
+  assert_eq "ExecStop=/usr/local/libexec/flk-net down" "$(grep '^ExecStop=' "$d/flk-net.service")" "flk-net.service ExecStop"
+  local u
+  for u in "$d"/*.service; do
+    grep -q '^User=' "$u" || ! grep -E '^Exec' "$u" | grep -qF "$FLK_SRC" ||
+      fail "$(basename "$u") runs a file of the checkout as root: $(grep -E '^Exec' "$u" | grep -F "$FLK_SRC")"
+  done
   # health checks: a oneshot each minute; a failing check (exit 2) isn't a failed unit
   grep -qF "$FLK_SRC/bin/flk check --all --due" "$d/flk-check.service" || fail "flk-check.service: $(grep ExecStart "$d/flk-check.service")"
   grep -q '^SuccessExitStatus=2' "$d/flk-check.service" || fail "flk-check.service would fail whenever a check fails"
@@ -252,4 +261,111 @@ test_tmux_panes_stay_in_the_server_unit() {
   systemctl --user stop "$unit" 2>/dev/null || true
   systemctl --user reset-failed "$unit" 2>/dev/null || true
   assert_eq "$unit.service" "$got" "the pane's unit"
+}
+
+# The network is libexec/flk-net: setup-host.sh installs a root-owned copy
+# with the settings written in, and root runs only that (a user without
+# sudo owns the checkout). Rendered here into a scratch dir and run with
+# stand-ins for ip, nft and the rest, which log what they were called with.
+render_net() { # DIR [UPLINK]: writes DIR/flk-net as setup-host.sh would
+  awk '/^install_net\(\) \{/,/^}/' "$FLK_SRC/setup-host.sh" >"$1/fn.sh"
+  (user=flkuser bridge=flkbr9 subnet=172.31.7 taps=3 uplink=${2:-} src=$FLK_SRC net=$1/flk-net
+   chown() { :; }
+   source "$1/fn.sh"; install_net) || fail "install_net failed"
+}
+
+test_the_installed_network_script_has_its_settings() {
+  local d; d=$(mktemp -d)
+  render_net "$d" eth7
+  [[ -x $d/flk-net ]] || fail "the copy isn't executable"
+  bash -n "$d/flk-net" || fail "the copy doesn't parse"
+  ! grep -q '@FLK_' "$d/flk-net" || fail "a placeholder is left: $(grep '@FLK_' "$d/flk-net")"
+  assert_contains "$(cat "$d/flk-net")" 'user="flkuser"'
+  assert_contains "$(cat "$d/flk-net")" 'bridge="flkbr9"'
+  assert_contains "$(cat "$d/flk-net")" 'subnet="172.31.7"'
+  assert_contains "$(cat "$d/flk-net")" 'taps="3"'
+  assert_contains "$(cat "$d/flk-net")" 'uplink="eth7"'
+  assert_contains "$(cat "$d/flk-net")" "flk=\"$FLK_SRC/bin/flk\""
+  # neither copy does anything for someone who isn't root
+  local out
+  out=$("$d/flk-net" up 2>&1) && fail "the copy ran without root"
+  assert_contains "$out" "must run as root"
+  out=$("$FLK_SRC/libexec/flk-net" up 2>&1) && fail "the checkout's file ran"
+  assert_contains "$out" "must run as root"
+  # and the checkout's file, never installed, refuses root too
+  out=$(sed -e 's/^\[\[ \$EUID -eq 0 \]\].*//' "$FLK_SRC/libexec/flk-net" | bash -s up 2>&1) && fail "the file ran with its placeholders"
+  assert_contains "$out" "not installed by setup-host.sh"
+  rm -rf "$d"
+}
+
+test_the_network_script_up_and_down() {
+  local d; d=$(mktemp -d); mkdir "$d/bin"
+  render_net "$d"
+  local c
+  for c in ip nft sysctl sudo iptables; do
+    cat >"$d/bin/$c" <<STUB
+#!/bin/bash
+echo "$c \$*" >>"$d/calls"
+case "$c \$*" in
+  "ip -o route get 1.1.1.1") echo "1.1.1.1 via 10.0.0.1 dev eth5 src 10.0.0.2 uid 0" ;;
+  "ip link show "*) exit 1 ;;                # nothing is there yet
+  "nft -f -") cat >"$d/ruleset" ;;
+  "iptables -nL DOCKER-USER") exit 1 ;;      # no Docker
+esac
+exit 0
+STUB
+    chmod +x "$d/bin/$c"
+  done
+  # as it is installed, less the two lines that need root and fix PATH
+  sed -e 's/^\[\[ \$EUID -eq 0 \]\].*//' -e "s|^export PATH=.*|export PATH=$d/bin:/usr/bin:/bin|" "$d/flk-net" >"$d/run"
+  local out; out=$(bash "$d/run" up 2>&1) || fail "up failed: $out"
+  assert_contains "$out" "✔ bridge flkbr9 (172.31.7.1/24)"
+  assert_contains "$out" "✔ tap pool: 3 taps owned by flkuser"
+  assert_contains "$out" "✔ NAT via eth5" "the uplink is found when none was set"
+  local calls; calls=$(cat "$d/calls")
+  assert_contains "$calls" "ip link add flkbr9 type bridge"
+  assert_contains "$calls" "ip addr replace 172.31.7.1/24 dev flkbr9"
+  assert_contains "$calls" "ip tuntap add dev flktap2 mode tap user flkuser"
+  [[ $calls != *flktap3* ]] || fail "more taps than asked for"
+  assert_contains "$calls" "ip link set flktap0 master flkbr9 up"
+  assert_contains "$calls" "sysctl -qw net.ipv4.ip_forward=1"
+  assert_contains "$calls" "sudo -u flkuser -H $FLK_SRC/bin/flk ports sync" "the port map is refilled as the user"
+  local rules; rules=$(cat "$d/ruleset")
+  assert_contains "$rules" 'ip saddr 172.31.7.0/24 oifname "eth5" masquerade'
+  assert_contains "$rules" 'iifname "flkbr9" accept'
+  assert_contains "$rules" "map addr_ports"
+  # the table is the one setup-host.sh has always loaded: the same text as
+  # on main before the move, but for the names
+  assert_eq 37 "$(wc -l <"$d/ruleset")" "lines in the nft table"
+  : >"$d/calls"
+  mkdir -p "$d/net"; touch "$d/net/flktap0" "$d/net/flktap1" "$d/net/eth5"
+  out=$(sed -e "s|/sys/class/net|$d/net|" "$d/run" | bash -s down 2>&1) || fail "down failed: $out"
+  assert_contains "$out" "flk networking removed"
+  calls=$(cat "$d/calls")
+  assert_contains "$calls" "ip link del flktap1"
+  assert_contains "$calls" "ip link del flkbr9"
+  assert_contains "$calls" "nft delete table ip flk"
+  [[ $calls != *"del eth5"* ]] || fail "down removed an interface that isn't flk's"
+  rm -rf "$d"
+}
+
+# flk doctor: what flk-net.service runs as root must be the installed copy,
+# and that copy this flk's.
+test_doctor_on_what_the_network_unit_runs() {
+  local out; out=$(ruby -I"$FLK_SRC/lib" -rflk -e '
+    c = Flk::CLI.new
+    ours = "# flk-net version: 7\n"
+    good = "[Service]\nExecStart=/usr/local/libexec/flk-net up\nExecStop=/usr/local/libexec/flk-net down\n"
+    old  = "[Service]\nExecStart=/home/u/flk/setup-host.sh\nExecStop=/home/u/flk/setup-host.sh --down\n"
+    puts c.send(:net_unit_problem, good, ours, ours).inspect
+    puts c.send(:net_unit_problem, old, ours, ours)
+    puts c.send(:net_unit_problem, good, "# flk-net version: 6\n", ours)
+    puts c.send(:net_unit_problem, good, nil, ours)
+    real = File.read(File.join(ARGV[0], "libexec/flk-net"))
+    puts c.send(:net_unit_problem, good, real, real).inspect' "$FLK_SRC")
+  assert_eq nil "$(sed -n 1p <<<"$out")" "the installed copy, this version"
+  assert_contains "$(sed -n 2p <<<"$out")" "runs /home/u/flk/setup-host.sh as root at every boot"
+  assert_contains "$(sed -n 3p <<<"$out")" "(version 6) isn't this flk's (version 7)"
+  assert_contains "$(sed -n 4p <<<"$out")" "is missing"
+  assert_eq nil "$(sed -n 5p <<<"$out")" "the checkout's file has a version line"
 }

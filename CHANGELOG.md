@@ -55,6 +55,23 @@ so the commit named in each heading is what identifies them.
   each machine was left), so a `deploy.started` always gets its end.
   `flk help remote` says what a deploy sent to another host does when
   the flk that sent it goes away.
+- Fixed: `flk-net.service` ran the checkout's `setup-host.sh` as root at
+  every boot (and that run copied the checkout's port helper into
+  place), so whoever could edit the checkout could become root. The
+  networking is now `libexec/flk-net`; `setup-host.sh` installs a
+  root-owned copy, `/usr/local/libexec/flk-net`, with the settings
+  written in, and the unit runs that. `flk doctor` warns while a host's
+  unit still runs a checkout's script, and when the installed copy isn't
+  this flk's. `FLK_UPLINK` given to `setup-host.sh` is now kept for
+  boots too.
+
+### On the host
+
+- Once, on every host with the boot units: `sudo
+  CHECKOUT/setup-host.sh --install-service` (safe with machines
+  running; it is the same run as any upgrade). Until then the old unit
+  keeps working as before, and `flk doctor` shows a warning under "boot
+  service".
 
 ## 0.8.0 (2026-11-25)
 

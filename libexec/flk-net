@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# flk-net: flk's host networking, as root: the bridge, the tap pool, the
+# NAT and port-forwarding table, and the holes other firewalls need.
+#
+#   flk-net up      make them (safe to repeat; machines keep running)
+#   flk-net down    remove them
+#
+# setup-host.sh installs a root-owned copy at /usr/local/libexec/flk-net
+# with the settings written in, and runs that; flk-net.service runs the
+# same copy at boot. Root never runs this file from the checkout, at boot
+# or through sudo: the checkout belongs to the flk user, who may have no
+# sudo, and a file root runs must not be one they can edit.
+#
+# flk-net version: 1
+# (raise it with any change here: flk doctor compares the installed copy's
+# with the checkout's and says when setup-host.sh has to run again)
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+user="@FLK_USER@"       # replaced at install: who owns the taps
+bridge="@FLK_BRIDGE@"   # e.g. flkbr0
+subnet="@FLK_SUBNET@"   # e.g. 172.30.0
+taps="@FLK_TAPS@"       # e.g. 16
+uplink="@FLK_UPLINK@"   # the interface NAT goes out of; empty: found at each run
+flk="@FLK_BIN@"         # the user's flk, run as the user (never as root)
+
+die() { echo "flk-net: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "must run as root"
+[[ $user =~ ^[a-z_][a-z0-9_.-]*[$]?$ ]] || die "not installed by setup-host.sh (user placeholder unset)"
+[[ $bridge =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || die "not installed by setup-host.sh (bridge placeholder unset)"
+[[ $subnet =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "not installed by setup-host.sh (subnet placeholder unset)"
+[[ $taps =~ ^[0-9]{1,4}$ ]] || die "not installed by setup-host.sh (taps placeholder unset)"
+[[ -z $uplink || $uplink =~ ^[a-zA-Z0-9_.@-]{1,15}$ ]] || die "bad uplink interface name"
+
+# Other firewalls on the FORWARD hook. Our nft table accepts bridge traffic,
+# but an accept only ends our own chain: a DROP from Docker, ufw or
+# firewalld in another chain still wins and silently blackholes the VMs.
+# So punch a hole for the bridge in whichever of them is active.
+ufw_active()       { command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; }
+firewalld_active() { command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; }
+
+firewall_allow() {
+  # Docker sets FORWARD policy DROP; DOCKER-USER is its hook for user rules.
+  if iptables -nL DOCKER-USER >/dev/null 2>&1; then
+    iptables -C DOCKER-USER -i "$bridge" -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i "$bridge" -j ACCEPT
+    iptables -C DOCKER-USER -o "$bridge" -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o "$bridge" -j ACCEPT
+  fi
+  # ufw's default forward policy is DROP. Route rules persist across reboots.
+  if ufw_active; then
+    ufw route allow in on "$bridge" >/dev/null
+    ufw route allow out on "$bridge" >/dev/null
+    echo "ufw: allowed forwarding on $bridge"
+  elif command -v ufw >/dev/null; then
+    echo "ufw is installed but inactive; if you enable it later, run flk's setup-host.sh again"
+  fi
+  # firewalld rejects forwarded traffic unless a zone allows it.
+  if firewalld_active; then
+    firewall-cmd -q --zone=trusted --add-interface="$bridge" 2>/dev/null || true
+    firewall-cmd -q --permanent --zone=trusted --add-interface="$bridge" 2>/dev/null || true
+    echo "firewalld: $bridge added to the trusted zone"
+  fi
+}
+
+firewall_remove() {
+  if iptables -nL DOCKER-USER >/dev/null 2>&1; then
+    iptables -D DOCKER-USER -i "$bridge" -j ACCEPT 2>/dev/null || true
+    iptables -D DOCKER-USER -o "$bridge" -j ACCEPT 2>/dev/null || true
+  fi
+  if command -v ufw >/dev/null; then # rules may exist even if ufw is now inactive
+    ufw route delete allow in on "$bridge" >/dev/null 2>&1 || true
+    ufw route delete allow out on "$bridge" >/dev/null 2>&1 || true
+  fi
+  if firewalld_active; then
+    firewall-cmd -q --zone=trusted --remove-interface="$bridge" 2>/dev/null || true
+    firewall-cmd -q --permanent --zone=trusted --remove-interface="$bridge" 2>/dev/null || true
+  fi
+}
+
+down() {
+  local t
+  for t in $(ls /sys/class/net | grep -E '^flktap[0-9]+$' || true); do ip link del "$t"; done
+  ip link del "$bridge" 2>/dev/null || true
+  nft delete table ip flk 2>/dev/null || true
+  firewall_remove
+  echo "flk networking removed"
+}
+
+up() {
+  [[ -n $uplink ]] ||
+    uplink=$(ip -o route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+
+  # Bridge
+  ip link show "$bridge" &>/dev/null || ip link add "$bridge" type bridge
+  ip addr replace "${subnet}.1/24" dev "$bridge"
+  ip link set "$bridge" up
+
+  # Tap pool owned by the user, so firecracker can open them without root
+  local i t
+  for ((i = 0; i < taps; i++)); do
+    t="flktap$i"
+    ip link show "$t" &>/dev/null || ip tuntap add dev "$t" mode tap user "$user"
+    ip link set "$t" master "$bridge" up
+  done
+
+  # Routing + NAT, in our own nft table so existing rulesets are untouched
+  sysctl -qw net.ipv4.ip_forward=1
+  nft -f - <<EOF
+table ip flk
+delete table ip flk
+table ip flk {
+  # host port -> machine ip . port, refilled by flk through the port helper:
+  # addr_ports for ports bound to one host address ([flk] bind), ports for
+  # the rest (any host address). A miss in addr_ports falls through.
+  map addr_ports {
+    type ipv4_addr . inet_proto . inet_service : ipv4_addr . inet_service
+  }
+  map ports {
+    type inet_proto . inet_service : ipv4_addr . inet_service
+  }
+  # Traffic to a host address (LAN IP etc.), except loopback.
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+    fib daddr type local ip daddr != 127.0.0.0/8 dnat ip to ip daddr . meta l4proto . th dport map @addr_ports
+    fib daddr type local ip daddr != 127.0.0.0/8 dnat ip to meta l4proto . th dport map @ports
+  }
+  # The same for connections made from the host itself.
+  chain output {
+    type nat hook output priority dstnat; policy accept;
+    fib daddr type local ip daddr != 127.0.0.0/8 dnat ip to ip daddr . meta l4proto . th dport map @addr_ports
+    fib daddr type local ip daddr != 127.0.0.0/8 dnat ip to meta l4proto . th dport map @ports
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr ${subnet}.0/24 oifname "${uplink}" masquerade
+    # hairpin: a machine using a host port that maps to another machine
+    ip saddr ${subnet}.0/24 ip daddr ${subnet}.0/24 ct status dnat masquerade
+  }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    iifname "${bridge}" accept
+    oifname "${bridge}" ct state established,related accept
+    oifname "${bridge}" ct status dnat accept
+  }
+}
+EOF
+
+  firewall_allow
+
+  # Recreating the table emptied the port map; flk refills it for running
+  # machines. As the user: this is their file, and root doesn't run it.
+  [[ ! -x $flk ]] || sudo -u "$user" -H "$flk" ports sync >/dev/null 2>&1 || true
+
+  echo "✔ bridge ${bridge} (${subnet}.1/24)"
+  echo "✔ tap pool: ${taps} taps owned by ${user}"
+  echo "✔ NAT via ${uplink}"
+}
+
+case "${1:-}" in
+  up)   up ;;
+  down) down ;;
+  *)    die "usage: flk-net up|down" ;;
+esac
