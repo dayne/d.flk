@@ -29,7 +29,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | valheim #3 | A pre-deploy check the app owns (`[deploy] preflight`) | M6: `[deploy] preflight`, on main since d49b4a8; valheim to confirm |
 | flkforge #1 | Any `type = "http"` check crashed deploy (NameError) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
 | spaceengineers #1 | The host's free memory in `flk doctor` | done, on main 92c1bdc (`memory` in doctor and its JSON); spaceengineers to confirm |
-| spaceengineers #2 | A backup can't be restored into another app without a file outside flk | done on branch `restore-across-apps`: `flk -a TRIAL volumes restore NAME --from-app APP` (same host; across hosts is still R4); spaceengineers to confirm |
+| spaceengineers #2 | A backup can't be restored into another app without a file outside flk | done, on main a95f74b: `flk -a TRIAL volumes restore NAME --from-app APP` (same host; across hosts is still R4); spaceengineers to confirm |
 | spaceengineers #3 | A check just before the roll, not only before the build | done, on main 94cf7b5: `[deploy] before_roll`, `--no-before-roll`; `flk help remote` says what a cut-off deploy does (and a cut-off build now stops on the peer); spaceengineers to confirm |
 | gamebus #1 | Backup events with fields, not only a sentence | open |
 | gamebus #2 | A stop that says why | open |
@@ -92,7 +92,7 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
-- [ ] **A restore from another app (branch `restore-across-apps`,
+- [ ] **A restore from another app (on main a95f74b,
   2026-12-04).** Additive, to tell lazyflk: `flk volumes restore NAME
   --from-app APP [--as NEW]`; a volume made that way has
   `restored_from_app` beside `restored_from` in `volumes list --json`.
