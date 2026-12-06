@@ -31,9 +31,9 @@ workflow in its header), and the app's owner confirms. Last checked
 | spaceengineers #1 | The host's free memory in `flk doctor` | done, on main 92c1bdc (`memory` in doctor and its JSON); spaceengineers to confirm |
 | spaceengineers #2 | A backup can't be restored into another app without a file outside flk | done, on main a95f74b: `flk -a TRIAL volumes restore NAME --from-app APP` (same host; across hosts is still R4); spaceengineers to confirm |
 | spaceengineers #3 | A check just before the roll, not only before the build | done, on main 94cf7b5: `[deploy] before_roll`, `--no-before-roll`; `flk help remote` says what a cut-off deploy does (and a cut-off build now stops on the peer); spaceengineers to confirm |
-| gamebus #1 | Backup events with fields, not only a sentence | done, on branch `gamebus-events`: keys beside `detail` on the backup events (`volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`; `step` on a failure); no `timer` reason (flk has no timer); gamebus to confirm |
-| gamebus #2 | A stop that says why | done, on branch `gamebus-events`: `reason` on `machine.stopped` and the start-side events; gamebus to confirm |
-| gamebus #3 | A follower of another host that notices the host is gone | done, on branch `gamebus-events`: ServerAlive options on flk's ssh; a killed flk ends its ssh. Not tried on a real outage |
+| gamebus #1 | Backup events with fields, not only a sentence | done, on main 4d0e0dd: keys beside `detail` on the backup events (`volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`; `step` on a failure); no `timer` reason (flk has no timer); gamebus to confirm |
+| gamebus #2 | A stop that says why | done, on main 4d0e0dd: `reason` on `machine.stopped` and the start-side events; gamebus to confirm |
+| gamebus #3 | A follower of another host that notices the host is gone | done, on main 4d0e0dd: ServerAlive options on flk's ssh; a killed flk ends its ssh. Not tried on a real outage |
 | gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping not built: its own request); gamebus to confirm |
 | gamebus #5 | A deploy hook that runs where `flk deploy` was typed | open, designed not built: see "Deploy hooks where the command was typed" under Machines |
 | enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
@@ -105,7 +105,7 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
-- [ ] **Fields on events (branch `gamebus-events`, 2026-12-05).**
+- [ ] **Fields on events (on main 4d0e0dd, 2026-12-05).**
   Additive, to tell lazyflk: in `flk events --json`, `machine.stopped`
   and the start-side events have `reason` (`stop`, `deploy`, `backup`,
   `rollback`, `host`...: a stop inside a deploy or backup can be shown
