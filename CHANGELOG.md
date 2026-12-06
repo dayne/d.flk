@@ -26,91 +26,23 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
-- `flk help --all --json` has `host_keys`: every `host.toml` key with its
-  `type` (string, number, list, table), whether `flk config set` can
-  write it (`settable`), and `min`/`max` where there is a range.
-  `config set peers=...` and `config unset peers` now say that `[peers]`
-  is a table to edit in the file (before: a value the settings then
-  refused), and the "Known keys" in their help no longer list it.
-  `flk help check` names the values of `changed` for app checks and for
-  host rows (asked by lazyflk).
-- `FLK_SSH` is a supported setting, not only a test hook: the ssh
-  command for `-H` and `[flk] host`, split as a shell would, so it can
-  carry options such as a shared connection (`ControlMaster`). rsync
-  uses it too; flk's own options come after it (gamebus #6; `flk help
-  remote`). No behavior changed.
-- `[deploy] local_before = "CMD"` and `local_after = "CMD"`: commands
-  run on the host where `flk deploy` is typed, around the whole deploy,
-  also when the app runs on another host. `local_before` failing stops
-  the deploy before anything is sent or built; `local_after` runs
-  however it ended, with `FLK_DEPLOY_RESULT` = `succeeded` or `failed`
-  (also `FLK_APP`, `FLK_DEPLOY_HOST`, `FLK_RELEASE`).
-  `flk deploy --no-local-hooks` skips them; `flk config show` has both
-  (gamebus #5).
-- Events carry their facts as keys beside `detail` (`flk events
-  --json`), so tools needn't parse the sentence: `backup.succeeded` has
-  `volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`;
-  `backup.failed` has `volume` and `step`; `backup.skipped`,
-  `backup.copied` and `backup.copy_failed` have theirs (gamebus #1;
-  `flk help --all`, Events).
-- A stop says why: `machine.stopped` and the start-side events after it
-  (`machine.started`, `machine.updated`, `machine.rolled_back`,
-  `machine.restarted`, `machine.paused`, `machine.resumed`) have
-  `reason`: `stop`, `start`, `restart`, `deploy`, `rollback`, `backup`,
-  `stop-all`, `resume`, `host` (flk's units: shutdown, boot), `policy`,
-  `secrets`, `extend`, `destroy` (gamebus #2).
-- `-H PEER` commands notice a host that is gone: flk's ssh uses
-  `ServerAliveInterval=15` and `ServerAliveCountMax=3`, so `logs -f` and
-  `events -f` end with an error within about a minute. A flk that is
-  killed (TERM, HUP) ends its ssh child first (gamebus #3).
-- `flk volumes backup --if-changed`, for scheduled jobs: no backup is
-  made when nothing is new since the newest good one. With no machine
-  running that is decided from the volume's image; for a running
-  machine the app says, with `[flk.backup] changed = "CMD"` (exit 10:
-  nothing new). A skip sends a `backup.skipped` event, sets `checked_at`
-  on that backup (`volumes backups --json`; "current ... ago" in the
-  list), and makes its copy to `backup_copy_to` if that is missing.
-  `flk doctor`'s backup-age and backup-copy warnings count from
-  `checked_at`, so a job that skips quiet days doesn't trip them and a
-  job that died still does (gamebus #4, minecraft #11, valheim #7).
-- `flk doctor` shows the host's memory: total, available, and how much
-  the machines are set to use. In `flk doctor --json` it is `memory`:
-  `{ total_mb, available_mb, machines_mb, running_mb }` (spaceengineers
-  #1). `flk -H PEER doctor` answers "is there room on that host".
-- Durations in flk.toml (`interval`, `grace_period`, `timeout`,
-  `kill_timeout`) take hours and combined forms: `"1h"`, `"1h30m"`.
-  The error for one that can't be read names the forms (enshrouded #6).
-- `[deploy] before_roll = "CMD"`: a host command `flk deploy` runs once
-  the image is built, just before it touches the first machine (env
-  `FLK_APP`, `FLK_RELEASE`, `FLK_IMAGE`). A non-zero exit stops the
-  deploy with machines unchanged and no release; the image is kept, so
-  the next deploy's build comes from the cache. `flk deploy
-  --no-before-roll` skips it; `flk config show` has `before_roll`
-  (spaceengineers #3).
-- `flk -a TRIAL volumes restore NAME [BACKUP] --from-app APP`: another
-  app's backup becomes a new volume of this app (named NAME, or `--as
-  NEW`), inside flk's state, so `flk apps destroy TRIAL` removes it. APP
-  isn't touched and may be an app that's gone. For a restore drill in a
-  trial app, with no file outside flk (spaceengineers #2). The volume
-  records `restored_from_app` (`flk volumes list --json`).
-- Fixed: a deploy stopped by a signal during its build (TERM: the flk on
-  another host that sent it was killed, or a service manager) left the
-  build running until its current step wrote something. The build stops
-  with it now.
-- A deploy stopped by Ctrl-C or TERM during the roll sends a
-  `deploy.failed` event ("interrupted during the roll ...", with where
-  each machine was left), so a `deploy.started` always gets its end.
-  `flk help remote` says what a deploy sent to another host does when
-  the flk that sent it goes away.
-- Fixed: `flk-net.service` ran the checkout's `setup-host.sh` as root at
-  every boot (and that run copied the checkout's port helper into
-  place), so whoever could edit the checkout could become root. The
-  networking is now `libexec/flk-net`; `setup-host.sh` installs a
-  root-owned copy, `/usr/local/libexec/flk-net`, with the settings
-  written in, and the unit runs that. `flk doctor` warns while a host's
-  unit still runs a checkout's script, and when the installed copy isn't
-  this flk's. `FLK_UPLINK` given to `setup-host.sh` is now kept for
-  boots too.
+## 0.9.0 (2026-12-05)
+
+Installing for a user without sudo, in one launch each for the user and
+the admin; hooks around a deploy; backups that skip quiet days; events
+that tools can read without parsing sentences.
+
+### Added
+
+- `install.sh`: one run from a clean system to "ready", as the user who
+  will use flk. It lists the steps and asks before doing them. For the
+  two that need root it runs `sudo setup-host.sh --user YOU` when you
+  have sudo; when you don't, it prints that command for an admin and
+  waits, then carries on by itself once they have run it (`--no-wait`:
+  stop instead). The rest is `flk setup --fix`. A shell opened before
+  you were added to the kvm group is handled (`sg kvm`), so no log-out
+  in the middle. Only `--yes` answers its questions; without a terminal
+  it changes nothing unasked.
 - `setup-host.sh` says who it is for and what it will change before it
   changes anything, in words for an admin who doesn't know flk:
   - `--user NAME`: the user flk is set up for (default: whoever ran
@@ -128,22 +60,6 @@ so the commit named in each heading is what identifies them.
     plan, with the exact commands), so there is no separate install
     step. `--packages-only` does just that. Go and sshfs are optional:
     asked about at a terminal (default no), or `--with go,sshfs`.
-- `install.sh`: one run from a clean system to "ready", as the user who
-  will use flk. It lists the steps and asks before doing them. For the
-  two that need root it runs `sudo setup-host.sh --user YOU` when you
-  have sudo; when you don't, it prints that command for an admin and
-  waits, then carries on by itself once they have run it (`--no-wait`:
-  stop instead). The rest is `flk setup --fix`. A shell opened before
-  you were added to the kvm group is handled (`sg kvm`), so no log-out
-  in the middle. Only `--yes` answers its questions; without a terminal
-  it changes nothing unasked.
-- Root fixes are worded for who reads them, with whole paths and the
-  user's name: `sudo /path/setup-host.sh --user NAME`, or, for a user
-  without sudo (not in sudo, wheel or admin), "ask an admin to run:
-  sudo ...". In `flk doctor`, `flk-sanity.sh` and flk's errors.
-  `flk doctor --json`: `needs_root` on each check. `flk-sanity.sh` no
-  longer makes every missing package a step of its own: the host setup,
-  which installs them, is the one step.
 - At its end `setup-host.sh` checks its own work as root (the ufw route
   rules, firewalld's zone, Docker's `DOCKER-USER` rules, the sudo rule),
   prints the results, and keeps them in `/etc/flk/setup.json`
@@ -152,18 +68,117 @@ so the commit named in each heading is what identifies them.
   can't look itself, so a user without sudo no longer gets firewall
   warnings that never go away; `flk doctor --json` has it as `setup`:
   `{ user, at, version, checks }`, null before the first such run.
+- Root fixes are worded for who reads them, with whole paths and the
+  user's name: `sudo /path/setup-host.sh --user NAME`, or, for a user
+  without sudo (not in sudo, wheel or admin), "ask an admin to run:
+  sudo ...". In `flk doctor`, `flk-sanity.sh` and flk's errors.
+  `flk doctor --json`: `needs_root` on each check. `flk-sanity.sh` no
+  longer makes every missing package a step of its own: the host setup,
+  which installs them, is the one step.
 - One list of the commands flk needs and their package per distro,
   `share/packages.tsv`, read by `flk-sanity.sh`, `setup-host.sh`, `flk
   setup` and `flk doctor`. Doctor's fix for a missing command is now the
   install command for this distro (`sudo apt install -y tmux`).
+- `[deploy] before_roll = "CMD"`: a host command `flk deploy` runs once
+  the image is built, just before it touches the first machine (env
+  `FLK_APP`, `FLK_RELEASE`, `FLK_IMAGE`). A non-zero exit stops the
+  deploy with machines unchanged and no release; the image is kept, so
+  the next deploy's build comes from the cache. `flk deploy
+  --no-before-roll` skips it; `flk config show` has `before_roll`
+  (spaceengineers #3).
+- `[deploy] local_before = "CMD"` and `local_after = "CMD"`: commands
+  run on the host where `flk deploy` is typed, around the whole deploy,
+  also when the app runs on another host. `local_before` failing stops
+  the deploy before anything is sent or built; `local_after` runs
+  however it ended, with `FLK_DEPLOY_RESULT` = `succeeded` or `failed`
+  (also `FLK_APP`, `FLK_DEPLOY_HOST`, `FLK_RELEASE`).
+  `flk deploy --no-local-hooks` skips them; `flk config show` has both
+  (gamebus #5).
+- A deploy stopped by Ctrl-C or TERM during the roll sends a
+  `deploy.failed` event ("interrupted during the roll ...", with where
+  each machine was left), so a `deploy.started` always gets its end.
+  `flk help remote` says what a deploy sent to another host does when
+  the flk that sent it goes away.
+- `flk volumes backup --if-changed`, for scheduled jobs: no backup is
+  made when nothing is new since the newest good one. With no machine
+  running that is decided from the volume's image; for a running
+  machine the app says, with `[flk.backup] changed = "CMD"` (exit 10:
+  nothing new). A skip sends a `backup.skipped` event, sets `checked_at`
+  on that backup (`volumes backups --json`; "current ... ago" in the
+  list), and makes its copy to `backup_copy_to` if that is missing.
+  `flk doctor`'s backup-age and backup-copy warnings count from
+  `checked_at`, so a job that skips quiet days doesn't trip them and a
+  job that died still does (gamebus #4, minecraft #11, valheim #7).
+- `flk -a TRIAL volumes restore NAME [BACKUP] --from-app APP`: another
+  app's backup becomes a new volume of this app (named NAME, or `--as
+  NEW`), inside flk's state, so `flk apps destroy TRIAL` removes it. APP
+  isn't touched and may be an app that's gone. For a restore drill in a
+  trial app, with no file outside flk (spaceengineers #2). The volume
+  records `restored_from_app` (`flk volumes list --json`).
+- Events carry their facts as keys beside `detail` (`flk events
+  --json`), so tools needn't parse the sentence: `backup.succeeded` has
+  `volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`;
+  `backup.failed` has `volume` and `step`; `backup.skipped`,
+  `backup.copied` and `backup.copy_failed` have theirs (gamebus #1;
+  `flk help --all`, Events).
+- A stop says why: `machine.stopped` and the start-side events after it
+  (`machine.started`, `machine.updated`, `machine.rolled_back`,
+  `machine.restarted`, `machine.paused`, `machine.resumed`) have
+  `reason`: `stop`, `start`, `restart`, `deploy`, `rollback`, `backup`,
+  `stop-all`, `resume`, `host` (flk's units: shutdown, boot), `policy`,
+  `secrets`, `extend`, `destroy` (gamebus #2).
+- `-H PEER` commands notice a host that is gone: flk's ssh uses
+  `ServerAliveInterval=15` and `ServerAliveCountMax=3`, so `logs -f` and
+  `events -f` end with an error within about a minute. A flk that is
+  killed (TERM, HUP) ends its ssh child first (gamebus #3).
+- `FLK_SSH` is a supported setting, not only a test hook: the ssh
+  command for `-H` and `[flk] host`, split as a shell would, so it can
+  carry options such as a shared connection (`ControlMaster`). rsync
+  uses it too; flk's own options come after it (gamebus #6; `flk help
+  remote`). No behavior changed.
+- `flk doctor` shows the host's memory: total, available, and how much
+  the machines are set to use. In `flk doctor --json` it is `memory`:
+  `{ total_mb, available_mb, machines_mb, running_mb }` (spaceengineers
+  #1). `flk -H PEER doctor` answers "is there room on that host".
+- Durations in flk.toml (`interval`, `grace_period`, `timeout`,
+  `kill_timeout`) take hours and combined forms: `"1h"`, `"1h30m"`.
+  The error for one that can't be read names the forms (enshrouded #6).
+- `flk help --all --json` has `host_keys`: every `host.toml` key with its
+  `type` (string, number, list, table), whether `flk config set` can
+  write it (`settable`), and `min`/`max` where there is a range.
+  `config set peers=...` and `config unset peers` now say that `[peers]`
+  is a table to edit in the file (before: a value the settings then
+  refused), and the "Known keys" in their help no longer list it.
+  `flk help check` names the values of `changed` for app checks and for
+  host rows (asked by lazyflk).
+
+### Fixed
+
+- A deploy stopped by a signal during its build (TERM: the flk on
+  another host that sent it was killed, or a service manager) left the
+  build running until its current step wrote something. The build stops
+  with it now.
+- `flk-net.service` ran the checkout's `setup-host.sh` as root at
+  every boot (and that run copied the checkout's port helper into
+  place), so whoever could edit the checkout could become root. The
+  networking is now `libexec/flk-net`; `setup-host.sh` installs a
+  root-owned copy, `/usr/local/libexec/flk-net`, with the settings
+  written in, and the unit runs that. `flk doctor` warns while a host's
+  unit still runs a checkout's script, and when the installed copy isn't
+  this flk's. `FLK_UPLINK` given to `setup-host.sh` is now kept for
+  boots too.
 
 ### On the host
 
-- Once, on every host with the boot units: `sudo
-  CHECKOUT/setup-host.sh --install-service` (safe with machines
-  running; it is the same run as any upgrade). Until then the old unit
+- Once, on every host: `sudo CHECKOUT/setup-host.sh --user YOU` (safe
+  with machines running; port forwards drop for a moment). It replaces
+  the boot unit that ran the checkout's script as root with a
+  root-owned copy, and writes root's record. Until then the old unit
   keeps working as before, and `flk doctor` shows a warning under "boot
-  service".
+  service". An admin can read what it will change first, without root:
+  `CHECKOUT/setup-host.sh --plan --user YOU`.
+- Backup jobs that should skip quiet days: add `--if-changed` to their
+  `flk volumes backup` line (`flk help operate`, "Quiet days").
 
 ## 0.8.0 (2026-11-25)
 
