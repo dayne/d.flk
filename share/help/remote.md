@@ -60,6 +60,14 @@ At a terminal flk says where a command went (`flk: on nexus`, on stderr).
 Output, exit codes and `--json` are the peer's own. A command cut off here
 (Ctrl-C on `flk logs -f`, a closed connection) is stopped there too.
 
+**Your own ssh options.** `FLK_SSH` is the ssh command flk uses, split
+as a shell would: `FLK_SSH="ssh -o ControlMaster=auto -o
+ControlPersist=120 -o ControlPath=$XDG_RUNTIME_DIR/flk-ssh/%C"` makes
+many flk commands share one connection instead of logging in each time
+(a tool that follows logs and events, say). flk's own options come after
+yours; the directory sent before a deploy goes through the same command.
+Options for one host are better in `~/.ssh/config`.
+
 **When the other host goes away.** flk's ssh asks the peer every 15
 seconds whether it is still there. If the host loses power or its
 network, a command that only reads (`flk -H PEER logs -f`, `events -f`)

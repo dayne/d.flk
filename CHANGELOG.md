@@ -26,6 +26,11 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+- `FLK_SSH` is a supported setting, not only a test hook: the ssh
+  command for `-H` and `[flk] host`, split as a shell would, so it can
+  carry options such as a shared connection (`ControlMaster`). rsync
+  uses it too; flk's own options come after it (gamebus #6; `flk help
+  remote`). No behavior changed.
 - `[deploy] local_before = "CMD"` and `local_after = "CMD"`: commands
   run on the host where `flk deploy` is typed, around the whole deploy,
   also when the app runs on another host. `local_before` failing stops
