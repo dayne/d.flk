@@ -34,11 +34,11 @@ workflow in its header), and the app's owner confirms. Last checked
 | gamebus #1 | Backup events with fields, not only a sentence | open |
 | gamebus #2 | A stop that says why | open |
 | gamebus #3 | A follower of another host that notices the host is gone | open (suspected from ssh's defaults, not seen): ServerAlive options on followers |
-| gamebus #4 | "Is this backup worth taking?" as a flk hook | open; one design with minecraft #11 and valheim #7 |
+| gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on branch `backup-if-changed`: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping not built: its own request); gamebus to confirm |
 | gamebus #5 | A deploy hook that runs where `flk deploy` was typed | open, designed not built: see "Deploy hooks where the command was typed" under Machines |
 | enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
-| minecraft #11 | Backup-age warnings for an app that skips backups on purpose | open; one design with valheim #7 and gamebus #4 (a `checked_at`, or `[flk.backup] warn_days`) |
-| valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | open; with minecraft #11 |
+| minecraft #11 | Backup-age warnings for an app that skips backups on purpose | done, on branch `backup-if-changed`: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its option b; no per-app override); minecraft to confirm |
+| valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | done, on branch `backup-if-changed`: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its job runs `--if-changed`; no rule without a job); valheim to confirm |
 | flkforge #2 | A log check ending in `$` never matched (`\r\r\n` line ends) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
 | enshrouded #4 | `volumes backups` still lists copies that were pruned there | fixed in 56721dc (history.md) |
 | enshrouded #3 | No current health for a long-running machine; its boot scrolls out of `flk logs` | Health while running: on main since a4654bc (`interval`, `flk check`, `checks` in status, `flk-check.timer`); enshrouded to adopt and confirm; `flk logs --boot` on main since 2f5f00f; `[flk] log_max_mb` on main since 53483cd; all in 0.6.0 |
@@ -105,6 +105,11 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Backups that were skipped (branch `backup-if-changed`,
+  2026-12-05).** Additive, to tell lazyflk: a backup in `volumes backups
+  --json` may have `checked_at` and `checked_detail` (a later `backup
+  --if-changed` found nothing new since it: show the backup as current
+  as of then, not as old); a new event type `backup.skipped`.
 - [ ] **A restore from another app (on main a95f74b,
   2026-12-04).** Additive, to tell lazyflk: `flk volumes restore NAME
   --from-app APP [--as NEW]`; a volume made that way has

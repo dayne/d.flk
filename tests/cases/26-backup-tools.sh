@@ -321,3 +321,86 @@ test_restore_from_an_app_that_is_gone() {
   flk volumes destroy from_gone >/dev/null
   rm -rf "${BK:?}/$gone"
 }
+
+# A scheduled job's backup: none is made when nothing is new (gamebus #4,
+# minecraft #11, valheim #7). With no machine running, "new" is a write to
+# the volume's image; otherwise the app's own test says ([flk.backup]
+# changed, exit 10 = nothing new).
+set_changed() { sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"; [[ -z $1 ]] || toml_append '[flk.backup]' "  changed = '$1'"; }
+newest_file() { flk volumes backups data --json | json_get 0.file; }
+meta_set() { # RUBY: change the newest backup's record (m)
+  ruby -rjson -rtime -e 'f = ARGV[0]; m = JSON.parse(File.read(f)); eval(ARGV[1]); File.write(f, JSON.generate(m))' \
+    "$(flk volumes backups data --json | json_get 0.path | sed 's/\.ext4$/.json/')" "$1"
+}
+
+test_if_changed_skips_when_nothing_is_new() {
+  host_conf; set_changed ''
+  local out was
+  sleep 1; flk volumes backup data >/dev/null || fail "backup failed"
+  was=$(newest_file)
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was (no machine running, and the volume wasn't written since); no backup made"
+  assert_eq "$was" "$(newest_file)" "no new backup"
+  [[ $(flk volumes backups data --json | json_get 0.checked_at) != null ]] || fail "no checked_at on the backup"
+  assert_contains "$(flk volumes backups data)" "(current "
+  assert_contains "$(flk events | grep backup.skipped | tail -1)" "data: nothing new since $was"
+  # the volume was written: without a test of the app's own, back up
+  sleep 1; touch "$(vol_path data)"
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  [[ $(newest_file) != "$was" ]] || fail "a written volume wasn't backed up: $out"
+  # the app's test: exit 10 skips, and its last line is the reason
+  was=$(newest_file); sleep 1; touch "$(vol_path data)"
+  set_changed 'test "$FLK_VOLUMES" = data && test "$FLK_NEWEST_BACKUP_EPOCH" -gt 0 && echo nobody played && exit 10'
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was (changed hook: nobody played)"
+  assert_eq "$was" "$(newest_file)" "no new backup when the hook says nothing is new"
+  # any other exit backs up: yes (0), and a broken test (3)
+  set_changed 'echo broken; exit 3'; sleep 1
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "exit 3: backing up (only exit 10 skips)"
+  [[ $(newest_file) != "$was" ]] || fail "a failing hook skipped the backup"
+  # a backup by hand never asks
+  was=$(newest_file); sleep 1
+  set_changed 'exit 10'
+  flk volumes backup data >/dev/null || fail "backup failed"
+  [[ $(newest_file) != "$was" ]] || fail "a backup by hand was skipped"
+  # a newest backup that failed its check doesn't count: the one before does
+  meta_set 'm["verify"] = "hook_failed"'
+  set_changed ''
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was " "counted from the newest good backup"
+}
+
+# The host's age checks count from the last "still current", so a quiet
+# week doesn't warn, and a job that died does. A skip also makes a copy
+# that is missing.
+test_age_checks_count_from_the_last_look() {
+  mkdir -p "$OFF"
+  host_conf "backup_copy_to = \"$OFF\"" "backup_warn_days = 2" "backup_copy_warn_days = 2"
+  set_changed ''
+  local out
+  status_of() { "$FLK_BIN" doctor --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["checks"].find { _1["id"] == ARGV[0] }&.dig("status").to_s' "$1"; }
+  sleep 1; flk volumes backup data --no-copy >/dev/null || fail "backup failed"
+  assert_eq warn "$(status_of backup_copies)" "never copied"
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "no backup made"
+  assert_contains "$out" "copy data/" "the missing copy is made by the run that skips"
+  assert_eq pass "$(status_of backup_copies)"
+  # five quiet days later (every backup is that old): the job looked today
+  ruby -rjson -rtime -e 't = (Time.now - 5 * 86_400).utc.iso8601
+    ARGV.each { |f| m = JSON.parse(File.read(f)); m["created_at"] = t; m.delete("checked_at"); Array(m["copies"]).each { _1["at"] = t }; File.write(f, JSON.generate(m)) }' \
+    "$BK/$APP/data"/*.json
+  assert_eq warn "$(status_of backup_age)" "five days old, and nobody looked"
+  meta_set 'm["checked_at"] = Time.now.utc.iso8601'
+  assert_eq pass "$(status_of backup_age)" "checked today"
+  assert_eq pass "$(status_of backup_copies)" "checked today"
+  # the job died five days ago
+  meta_set 'm["checked_at"] = (Time.now - 5 * 86_400).utc.iso8601'
+  assert_eq warn "$(status_of backup_age)" "nobody looked for five days"
+  assert_eq warn "$(status_of backup_copies)" "nobody looked for five days"
+  set_changed 'exit 10'
+  flk volumes backup data --if-changed >/dev/null || fail "--if-changed failed"
+  assert_eq pass "$(status_of backup_age)" "the job runs again"
+  assert_eq pass "$(status_of backup_copies)" "the job runs again"
+  set_changed ''; host_conf
+}

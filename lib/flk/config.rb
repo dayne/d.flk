@@ -473,10 +473,12 @@ module Flk
       hooks = %w[pre post].to_h { |k| [k, Array(b[k]).map { backup_hook(_1, k) }] }
       verify = b["verify"]
       raise Error, "[flk.backup] verify is a host command (a string)" unless verify.nil? || verify.is_a?(String)
+      changed = b["changed"]
+      raise Error, "[flk.backup] changed is a host command (a string)" unless changed.nil? || changed.is_a?(String)
       bd = b["before_deploy"]
       raise Error, "[flk.backup] before_deploy is true or false" unless [nil, true, false].include?(bd)
       { "mode" => mode, "settle" => Integer(b["settle"] || 5),
-        "keep" => b["keep"] && Integer(b["keep"]), "verify" => verify, "before_deploy" => bd == true }.merge(hooks)
+        "keep" => b["keep"] && Integer(b["keep"]), "verify" => verify, "changed" => changed, "before_deploy" => bd == true }.merge(hooks)
     rescue ArgumentError, TypeError
       raise Error, "[flk.backup] settle and keep must be numbers"
     end

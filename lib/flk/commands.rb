@@ -475,6 +475,7 @@ module Flk
           { name: "backup", args: "[ID|NAME...]",
             opts: [BACKUP_TO_OPT, ["--keep N", Integer, "Keep this many backups per volume (default: [flk.backup] keep, host backup_keep, 7)"],
                    ["--mode MODE", "stop, live or pause: override [flk.backup] mode"],
+                   ["--if-changed", "For a scheduled job: make no backup when nothing is new since the newest good one"],
                    ["--no-check", "Skip the e2fsck of the copy"],
                    ["--no-copy", "Don't copy it to backup_copy_to (host.toml) this time"]],
             summary: "Copy volumes (default: all of the app's) to the backup dir, then prune old copies",

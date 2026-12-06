@@ -26,6 +26,16 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+- `flk volumes backup --if-changed`, for scheduled jobs: no backup is
+  made when nothing is new since the newest good one. With no machine
+  running that is decided from the volume's image; for a running
+  machine the app says, with `[flk.backup] changed = "CMD"` (exit 10:
+  nothing new). A skip sends a `backup.skipped` event, sets `checked_at`
+  on that backup (`volumes backups --json`; "current ... ago" in the
+  list), and makes its copy to `backup_copy_to` if that is missing.
+  `flk doctor`'s backup-age and backup-copy warnings count from
+  `checked_at`, so a job that skips quiet days doesn't trip them and a
+  job that died still does (gamebus #4, minecraft #11, valheim #7).
 - `flk doctor` shows the host's memory: total, available, and how much
   the machines are set to use. In `flk doctor --json` it is `memory`:
   `{ total_mb, available_mb, machines_mb, running_mb }` (spaceengineers

@@ -498,13 +498,15 @@ module Flk
       days = Host.settings["backup_warn_days"] or return
       old = App.all.flat_map do |a|
         a.volumes.filter_map do |v|
-          newest = Backup.list(root, a.name, v).filter_map { Time.parse(_1["created_at"].to_s) rescue nil }.max or next
-          "#{a.name}/#{v['name']} (newest #{Util.ago(newest.utc.iso8601)})" if Time.now - newest > days * 86_400
+          bs = Backup.list(root, a.name, v)
+          newest = bs.filter_map { Backup.time_of(_1["created_at"]) }.max or next
+          # counted from the last time a job found it still current (backup --if-changed)
+          "#{a.name}/#{v['name']} (newest #{Util.ago(newest.utc.iso8601)})" if Time.now - Backup.fresh_at(bs) > days * 86_400
         end
       end
       if old.any?
         record["backup_age", "no backup in #{days} days: #{old.join(', ')}", "warn",
-               "is the backup job running? By hand: flk -a APP volumes backup"]
+               "is the backup job running? By hand: flk -a APP volumes backup (a job that skips quiet days: backup --if-changed)"]
       else
         record["backup_age", "every backed-up volume has a backup from the last #{days} days", "pass", nil]
       end
@@ -518,7 +520,7 @@ module Flk
         a.volumes.filter_map do |v|
           bs = Backup.list(root, a.name, v)
           next if bs.empty?
-          t = Backup.newest_copy(bs, Backup.remote?(dest) ? dest : File.expand_path(dest))
+          t = Backup.copy_fresh_at(bs, Backup.remote?(dest) ? dest : File.expand_path(dest))
           "#{a.name}/#{v['name']} (#{t ? "newest copy #{Util.ago(t.utc.iso8601)}" : 'never copied'})" if t.nil? || Time.now - t > days * 86_400
         end
       end
