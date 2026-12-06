@@ -35,7 +35,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | gamebus #2 | A stop that says why | done, on main 4d0e0dd: `reason` on `machine.stopped` and the start-side events; gamebus to confirm |
 | gamebus #3 | A follower of another host that notices the host is gone | done, on main 4d0e0dd: ServerAlive options on flk's ssh; a killed flk ends its ssh. Not tried on a real outage |
 | gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping not built: its own request); gamebus to confirm |
-| gamebus #5 | A deploy hook that runs where `flk deploy` was typed | done, on branch `local-deploy-hooks`: `[deploy] local_before` / `local_after`, `--no-local-hooks`; results are `succeeded` and `failed` (no `rolled_back`); gamebus to confirm |
+| gamebus #5 | A deploy hook that runs where `flk deploy` was typed | done, on main 14d3109: `[deploy] local_before` / `local_after`, `--no-local-hooks`; results are `succeeded` and `failed` (no `rolled_back`); gamebus to confirm |
 | enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
 | minecraft #11 | Backup-age warnings for an app that skips backups on purpose | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its option b; no per-app override); minecraft to confirm |
 | valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its job runs `--if-changed`; no rule without a job); valheim to confirm |
@@ -118,7 +118,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   null, not a boolean, and a skipped row has `skipped` as the reason
   text: the note flk left in lazyflk's TODO.md said otherwise. Name the
   set of `changed` values in `flk help check`.
-- [ ] **Deploy hooks of this host (branch `local-deploy-hooks`,
+- [ ] **Deploy hooks of this host (on main 14d3109,
   2026-12-05).** Additive, to tell lazyflk: `flk config show` has
   `local_before` and `local_after` beside `preflight`; `flk deploy
   --no-local-hooks`. A deploy lazyflk starts runs them on the host
