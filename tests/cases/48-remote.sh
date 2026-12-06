@@ -78,6 +78,20 @@ test_exec_and_console_reach_the_machine_there() {
   [[ ! -d $R/here-home/apps/$APP ]] || fail "the app appeared on the sending host"
 }
 
+# m.gamebus BUGS.flk.md #5: the hooks of the place the deploy is typed at
+# run here, around the deploy there, and never on the peer.
+test_local_hooks_run_here_not_on_the_peer() {
+  local log="$APP_DIR/local-hooks.log" n out
+  n=$(here releases --json | ruby -rjson -e 'puts JSON.parse($stdin.read).map { _1["version"] }.max')
+  toml_append '[deploy]' '  local_before = "echo before $FLK_APP on $FLK_DEPLOY_HOST v$FLK_RELEASE >> local-hooks.log"' \
+    '  local_after = "echo after $FLK_DEPLOY_RESULT v$FLK_RELEASE >> local-hooks.log"'
+  out=$(here deploy 2>&1) || fail "deploy with local hooks: $out"
+  assert_eq "before $APP on peer1 v$n"$'\n'"after succeeded v$((n + 1))" "$(cat "$log")" "run once, here, with the peer's release"
+  # the peer has the same flk.toml and ran neither (its copy of the log is what was sent)
+  assert_eq "before $APP on peer1 v$n" "$(cat "$FLK_HOME/src/$APP/local-hooks.log")" "the peer's copy"
+  sed -i '/^\[deploy\]/,$d' "$APP_DIR/flk.toml"
+}
+
 test_destroy_removes_the_sent_directory() {
   here -H peer1 apps destroy "$APP" --yes >/dev/null 2>&1 || fail "destroy"
   [[ ! -e $FLK_HOME/src/$APP ]] || fail "the sent directory outlived the app"

@@ -82,7 +82,10 @@ holds `flk.toml` to the peer, into `src/APP/` in its flk state dir
   pattern per line, as in `.gitignore`). Hooks run on the peer
   (`[deploy] preflight` and `before_roll`, `[flk.backup] verify` and
   `pre`/`post`), in that
-  copy, so they need the repo's scripts and settings. A gitignored
+  copy, so they need the repo's scripts and settings. Two run on this
+  host instead, around the deploy: `[deploy] local_before` and
+  `local_after` (`flk help --all`, Config), for what only this host can
+  do, such as telling a service here that a stop is planned. A gitignored
   `site.env` is sent; add it to `.flkignore` if it must not leave this
   host;
 - a file that is gone here is removed there; one that `.flkignore` names

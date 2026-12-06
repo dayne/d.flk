@@ -199,3 +199,36 @@ test_before_roll_stops_the_deploy_after_the_build() {
   assert_contains "$out" "Skipping [deploy] before_roll (--no-before-roll)"
   wait_mc 60
 }
+
+# m.gamebus BUGS.flk.md #5: commands of the place the deploy is typed at,
+# around the whole of it. local_after runs however it ended, and says how.
+test_local_hooks_run_around_the_deploy() {
+  local out log="$APP_DIR/local-hooks.log" rel; rel=$(release_of_machine)
+  toml_append '  local_before = "echo before $FLK_APP on $FLK_DEPLOY_HOST v$FLK_RELEASE in $(basename $PWD) >> local-hooks.log"' \
+    '  local_after = "echo after $FLK_DEPLOY_RESULT v$FLK_RELEASE >> local-hooks.log; echo told the hub"'
+  # before_roll is `false` here: the deploy fails after its build
+  out=$(flk deploy 2>&1) && fail "deploy passed a failing before_roll"
+  assert_contains "$out" "==> Before the deploy, here: echo before"
+  assert_contains "$out" "==> After the deploy, here: echo after"
+  assert_contains "$out" "told the hub"
+  assert_eq "before $APP on $(flk version --json | json_get host) v$rel in $(basename "$APP_DIR")"$'\n'"after failed v$rel" "$(cat "$log")" "a failed deploy"
+  : >"$log"
+  out=$(flk deploy --no-before-roll 2>&1) || fail "deploy failed: $out"
+  assert_eq "before $APP on $(flk version --json | json_get host) v$rel in $(basename "$APP_DIR")"$'\n'"after succeeded v$((rel + 1))" "$(cat "$log")" "a deploy that went through"
+  wait_mc 60
+  # skipped when asked
+  : >"$log"
+  out=$(flk deploy --no-before-roll --no-local-hooks 2>&1) || fail "deploy failed: $out"
+  assert_contains "$out" "Skipping [deploy] local_before and local_after (--no-local-hooks)"
+  assert_eq "" "$(cat "$log")" "--no-local-hooks"
+  wait_mc 60
+  # local_before says no: nothing starts, and there is no "after"
+  sed -i 's/^  local_before = .*/  local_before = "echo maintenance window is closed; exit 4"/' "$APP_DIR/flk.toml"
+  rel=$(release_of_machine)
+  out=$(flk deploy --no-before-roll 2>&1) && fail "deploy went on after a failing local_before"
+  assert_contains "$out" "local_before failed (exit 4): maintenance window is closed"
+  assert_contains "$out" "The deploy didn't start: nothing was sent, built or changed."
+  assert_eq "" "$(cat "$log")" "no local_after when the deploy never started"
+  assert_eq "$rel" "$(release_of_machine)" "the machine is untouched"
+  assert_eq "echo maintenance window is closed; exit 4" "$(flk config show | json_get local_before)" "config show"
+}

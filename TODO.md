@@ -35,7 +35,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | gamebus #2 | A stop that says why | done, on main 4d0e0dd: `reason` on `machine.stopped` and the start-side events; gamebus to confirm |
 | gamebus #3 | A follower of another host that notices the host is gone | done, on main 4d0e0dd: ServerAlive options on flk's ssh; a killed flk ends its ssh. Not tried on a real outage |
 | gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping not built: its own request); gamebus to confirm |
-| gamebus #5 | A deploy hook that runs where `flk deploy` was typed | open, designed not built: see "Deploy hooks where the command was typed" under Machines |
+| gamebus #5 | A deploy hook that runs where `flk deploy` was typed | done, on branch `local-deploy-hooks`: `[deploy] local_before` / `local_after`, `--no-local-hooks`; results are `succeeded` and `failed` (no `rolled_back`); gamebus to confirm |
 | enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
 | minecraft #11 | Backup-age warnings for an app that skips backups on purpose | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its option b; no per-app override); minecraft to confirm |
 | valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its job runs `--if-changed`; no rule without a job); valheim to confirm |
@@ -105,6 +105,24 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Asked by lazyflk (2026-12-05, from its session; not built).**
+  (1) `flk config set`'s "Known keys" (`Host::KEYS`, in `help --all
+  --json` too) lists `peers`, which `config set peers=X` can't write (it
+  stores a string, and the settings then refuse it: `[peers]` is a
+  table). lazyflk builds its host settings form from that list and now
+  leaves `peers` out by name. Wanted, additive: leave table keys out of
+  the note, or say in `help --all --json` which host keys `config set`
+  can write and their type (number, list, string), so lazyflk needn't
+  guess numbers from `_keep` / `_days` / `_percent`. (2) In `flk check
+  --json` rows `changed` is a string (`failed`, `recovered`...) or
+  null, not a boolean, and a skipped row has `skipped` as the reason
+  text: the note flk left in lazyflk's TODO.md said otherwise. Name the
+  set of `changed` values in `flk help check`.
+- [ ] **Deploy hooks of this host (branch `local-deploy-hooks`,
+  2026-12-05).** Additive, to tell lazyflk: `flk config show` has
+  `local_before` and `local_after` beside `preflight`; `flk deploy
+  --no-local-hooks`. A deploy lazyflk starts runs them on the host
+  lazyflk runs on.
 - [ ] **Fields on events (on main 4d0e0dd, 2026-12-05).**
   Additive, to tell lazyflk: in `flk events --json`, `machine.stopped`
   and the start-side events have `reason` (`stop`, `deploy`, `backup`,
@@ -469,28 +487,6 @@ must be built in (`=y`).
 
 ## Machines
 
-- [ ] **Deploy hooks where the command was typed** (gamebus #5; designed
-  2026-12-02 with spaceengineers #3, not built: Dayne's call). `[deploy]
-  preflight` and `before_roll` run on the app's host. gamebus wants a
-  command before and one after, on the host where `flk deploy` was
-  typed (tell the hub a planned stop is coming, and that it's over).
-  Proposed: `[deploy] local_before = "CMD"` and `local_after = "CMD"`
-  (not `before`/`after`: next to `before_roll` nobody would guess which
-  host). Run by the flk that was typed at, in the config's directory:
-  for a local app in `cmd_deploy` (skipped when the deploy arrived from
-  another host, `FLK_ORIGIN`), for a remote one in `run_on_peer` around
-  `Peer.run`. `local_before` failing stops the deploy before anything is
-  sent; `local_after` runs whenever `local_before` ran, also after
-  Ctrl-C, with `FLK_DEPLOY_RESULT` = `succeeded` / `failed`. Open
-  points: (1) `rolled_back` and the release number aren't known to the
-  sending host from an exit code: a deploy would need to say them in a
-  way the sender can read (a last JSON line under an env switch, or
-  `flk releases --json` asked after); (2) a killed flk (kill -9, a
-  closed laptop) never runs `local_after`, so a hold in gamebus needs
-  its own timeout anyway; (3) gamebus #2 (a stop that says why) would
-  cover gamebus's own use without any hook, and the `deploy.started` /
-  `deploy.succeeded` / `deploy.failed` events already reach it from both
-  hosts, now also for an interrupted roll.
 - [ ] **A roll that finishes without its client** (idea, 2026-12-02; not
   asked for). A deploy killed during the roll stops where it is; the
   machine being updated can be left stopped. It could ignore TERM/HUP

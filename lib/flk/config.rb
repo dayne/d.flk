@@ -343,6 +343,12 @@ module Flk
     # image is built, just before it touches the first machine; nil when unset.
     def before_roll = deploy_hook("before_roll")
 
+    # [deploy] local_before / local_after (flk only): commands run on the
+    # host where `flk deploy` was typed, around the whole deploy, wherever
+    # the app runs; nil when unset.
+    def local_before = deploy_hook("local_before")
+    def local_after = deploy_hook("local_after")
+
     def deploy_hook(key)
       d = data["deploy"]
       return nil unless d.is_a?(Hash) && d[key]

@@ -301,6 +301,37 @@ test_a_follower_there_stops_when_flk_here_goes_away() {
   done
 }
 
+# m.gamebus BUGS.flk.md #5: [deploy] local_before and local_after run on
+# this host around a deploy sent to the peer. No VM: the deploy fails
+# there at its preflight.
+test_local_hooks_around_a_deploy_sent_away() {
+  local out log="$SRC/local-hooks.log"
+  cp "$SRC/flk.toml" "$R/flk.toml.keep"
+  cat >>"$SRC/flk.toml" <<'TOML'
+[deploy]
+  preflight = "echo no deploys there today; exit 1"
+  local_before = "echo before $FLK_APP on $FLK_DEPLOY_HOST >> local-hooks.log"
+  local_after = "echo after $FLK_DEPLOY_RESULT >> local-hooks.log"
+TOML
+  out=$(here deploy 2>&1) && fail "the deploy passed a failing preflight on the peer"
+  assert_contains "$out" "no deploys there today"
+  assert_eq "before $PEER_APP on peer1"$'\n'"after failed" "$(cat "$log")" "run here, once each"
+  # local_before says no: nothing is sent, no ssh at all
+  : >"$log"
+  sed -i 's/^  local_before = .*/  local_before = "echo not now; exit 4"/' "$SRC/flk.toml"
+  out=$(here deploy 2>&1) && fail "the deploy went on after a failing local_before"
+  assert_contains "$out" "local_before failed (exit 4): not now"
+  assert_contains "$out" "nothing was sent, built or changed"
+  assert_eq "" "$(cat "$log")" "no local_after"
+  [[ $out != *"no deploys there today"* ]] || fail "the deploy reached the peer: $out"
+  [[ $out != *"Sending "* ]] || fail "the directory was sent after a failing local_before: $out"
+  out=$(here deploy --no-local-hooks 2>&1) && fail "the deploy passed a failing preflight on the peer"
+  assert_contains "$out" "Skipping [deploy] local_before and local_after (--no-local-hooks)"
+  assert_contains "$out" "no deploys there today" "it went to the peer"
+  assert_eq "" "$(cat "$log")" "--no-local-hooks"
+  mv "$R/flk.toml.keep" "$SRC/flk.toml"; rm -f "$log"
+}
+
 # m.gamebus BUGS.flk.md #3: flk's ssh asks whether the peer is still there,
 # and a flk that is killed takes its ssh with it (here: a stand-in that
 # says how it was called and who it is, then becomes the fake ssh).

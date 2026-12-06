@@ -26,6 +26,14 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+- `[deploy] local_before = "CMD"` and `local_after = "CMD"`: commands
+  run on the host where `flk deploy` is typed, around the whole deploy,
+  also when the app runs on another host. `local_before` failing stops
+  the deploy before anything is sent or built; `local_after` runs
+  however it ended, with `FLK_DEPLOY_RESULT` = `succeeded` or `failed`
+  (also `FLK_APP`, `FLK_DEPLOY_HOST`, `FLK_RELEASE`).
+  `flk deploy --no-local-hooks` skips them; `flk config show` has both
+  (gamebus #5).
 - Events carry their facts as keys beside `detail` (`flk events
   --json`), so tools needn't parse the sentence: `backup.succeeded` has
   `volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`;

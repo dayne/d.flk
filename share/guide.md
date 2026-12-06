@@ -217,6 +217,24 @@ To ask whether this flk has a setting, look for its `key` (such as
   skips it. It runs outside flk's lock, so it can call `flk status` or
   `flk exec`; between it and the first machine's stop there is no build,
   only a moment. `flk releases rollback` runs neither command.
+- `[deploy] local_before = "CMD"` and `local_after = "CMD"` (flk only):
+  commands of the place `flk deploy` is typed at, around the whole
+  deploy. For an app that runs on another host (`[flk] host`) they run
+  on this one, where the two above run on the app's host: tell a
+  service here that a planned stop is coming, and that it is over. Run
+  in the config's directory with `FLK_APP`, `FLK_DEPLOY_HOST` (where the
+  app runs) and `FLK_RELEASE` (the app's current release at that moment:
+  the old one for `local_before`, and for `local_after` when the deploy
+  failed; empty before a first deploy). `local_before` runs first, and a
+  non-zero exit stops the deploy with nothing sent, built or changed.
+  `local_after` runs whenever `local_before` passed, however the deploy
+  ended (an error, Ctrl-C), with `FLK_DEPLOY_RESULT` = `succeeded` or
+  `failed`; its own failure is a warning. A machine that went back to
+  its old release is a `failed` deploy (`flk events` has the
+  `machine.rolled_back`). A flk that is killed outright (kill -9, a
+  laptop that loses power) runs no `local_after`: whatever waits for it
+  needs a timeout of its own. `flk deploy --no-local-hooks` skips both;
+  `flk releases rollback` runs neither.
 - `[flk] internal_hosts = true` (flk only): fly's `.internal` names, from
   `/etc/hosts` rather than DNS. The app's machines get a line per machine
   on this host: `IP APP.internal ID.vm.APP.internal NAME.vm.APP.internal`

@@ -26,7 +26,7 @@ module Flk
       ["", "build", "table", nil, "How the image is made: [build]."],
       ["", "env", "table", nil, "Environment variables for the app: [env]."],
       ["", "experimental", "table", nil, "cmd and entrypoint overrides: [experimental]."],
-      ["", "deploy", "table", nil, "[deploy] preflight and before_roll."],
+      ["", "deploy", "table", nil, "[deploy] preflight, before_roll, local_before and local_after."],
       ["", "vm", "table", nil, "CPUs and memory of each machine: [[vm]] (the first one is used)."],
       ["", "mounts", "table", nil, "Volumes and where they mount: [[mounts]]."],
       ["", "services", "table", nil, "Ports the app listens on and host ports forwarded to them: [[services]]."],
@@ -50,6 +50,12 @@ module Flk
       ["deploy", "before_roll", "string", nil,
        "A host command a deploy runs once the image is built, just before it touches the first machine, with FLK_APP, " \
        "FLK_RELEASE and FLK_IMAGE; non-zero stops the deploy with machines unchanged.", :flk],
+      ["deploy", "local_before", "string", nil,
+       "A command run where `flk deploy` was typed (not on the app's host, if that is another), before anything else; " \
+       "non-zero stops the deploy with nothing sent, built or changed.", :flk],
+      ["deploy", "local_after", "string", nil,
+       "A command run where `flk deploy` was typed once the deploy is over, however it ended (also Ctrl-C), with " \
+       "FLK_DEPLOY_RESULT = succeeded or failed.", :flk],
 
       ["vm", "cpus", "integer", 1, "Virtual CPUs."],
       ["vm", "memory", "string", nil, "Memory, as \"1gb\" or \"512mb\" (a bare number is MB)."],

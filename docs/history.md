@@ -729,6 +729,23 @@ G numbers lazyflk's docs refer to). Newer work is in `git log`.
 
 ### Machines
 
+- [x] **Deploy hooks where the command was typed** (gamebus #5;
+  designed 2026-12-02, built 2026-12-05). `[deploy] local_before` and
+  `local_after` run on the host `flk deploy` is typed at, around the
+  whole deploy: in `cmd_deploy` for a local app (not when the deploy
+  arrived from another host, `FLK_ORIGIN`), in `run_on_peer` around
+  `Peer.run` for a remote one. Named `local_*`, not `before`/`after`:
+  next to `before_roll` nobody would guess which host. Decided for the
+  design's open points: the result is `succeeded` or `failed` only (a
+  sender knows a remote deploy's exit code, not whether a machine went
+  back; `machine.rolled_back` in the events says that, with a reason);
+  `FLK_RELEASE` is the app's current release at that moment, which the
+  sender asks the peer for (`status --json`), so it is the new one only
+  after a success; a killed flk runs no `local_after`, and the docs say
+  a hold needs its own timeout. Tests: `40-deploys`
+  test_local_hooks_run_around_the_deploy, `09-remote`
+  test_local_hooks_around_a_deploy_sent_away, `48-remote`
+  test_local_hooks_run_here_not_on_the_peer.
 - [x] **Releases and boots record their guest kernel** (2026-11-22).
   One kernel serves the host, and `flk setup` replaces it: every
   machine then boots the new one at its next start, and nothing said
