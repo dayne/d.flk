@@ -42,7 +42,7 @@ whether the app still answers, give its checks an `interval`:
 result per machine; `flk status` shows them with how long each has been
 passing or failing (`checks` in `status --json`), and `flk context` lists
 a failing one under Next steps. With the boot units installed
-(`sudo {{SRC}}/setup-host.sh --install-service`), `flk-check.timer` runs
+(`sudo {{SRC}}/setup-host.sh`), `flk-check.timer` runs
 the checks that have an interval, once a minute at most; a failing check
 is tried every minute until it passes. `flk events` gets `check.failed`
 when a check that passed stops passing and `check.recovered` when it's
@@ -161,7 +161,7 @@ images of destroyed apps. Volumes on other disks (`--path`):
 put the disk in `/etc/fstab` (without `nofail`) and reboots mount it before
 machines start, and stop machines before unmounting it. `flk doctor` warns
 if a disk isn't covered, e.g. a `nofail` or network mount: then re-run
-`sudo {{SRC}}/setup-host.sh --install-service` once.
+`sudo {{SRC}}/setup-host.sh` once.
 
 **Backups.** Set where they go once, in `~/.config/flk/host.toml`:
 

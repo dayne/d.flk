@@ -65,7 +65,7 @@ module Flk
       { name: "setup", group: "Setup",
         opts: [["--fix", "Apply auto-fixable issues after setup: PATH symlink and podman short-name registries"]],
         summary: "Download firecracker + guest kernel (no root), then run doctor",
-        notes: ["Root setup (bridge, taps, NAT, port helper, boot units) is separate: sudo #{SETUP_HOST} --install-service",
+        notes: ["Root setup (bridge, taps, NAT, port helper, boot units) is separate: sudo #{SETUP_HOST}",
                 "A newer guest kernel replaces the old one, and setup says so. Running machines keep the kernel they booted " \
                 "until their next start; flk status names them, and each release and boot records its kernel (flk releases).",
                 "--fix also creates ~/.local/bin/flk and configures podman short image names (FROM ruby:3.3) if either is missing. Safe to re-run."] },
@@ -86,7 +86,7 @@ module Flk
       { name: "resume", group: "Host",
         summary: "Start every machine that should be running (after a reboot, or after stop-all)",
         notes: ["Should be running: started, restarted, deployed or scaled, and not stopped with `flk machine stop` since. A machine whose app exited counts too.",
-                "flk-machines.service runs it at boot (sudo #{SETUP_HOST} --install-service).",
+                "flk-machines.service runs it at boot (sudo #{SETUP_HOST}).",
                 "-a APP limits it to one app."] },
       { name: "stop-all", group: "Host",
         summary: "Gracefully stop every running machine, remembering to resume them",
@@ -307,7 +307,7 @@ module Flk
                 "Events go out when a result changes: check.failed (it passed before), check.recovered, and check.passed for " \
                 "the first pass since a boot. A check that keeps failing says so once.",
                 "A check with interval = \"5m\" in flk.toml is run on its own: #{Checks::TIMER} " \
-                "(sudo #{SETUP_HOST} --install-service) runs flk check --all --due every minute. A failing check is tried " \
+                "(sudo #{SETUP_HOST}) runs flk check --all --due every minute. A failing check is tried " \
                 "every minute until it passes again. flk doctor says when checks have an interval and the timer isn't running.",
                 "Not counted as failures: a check that hasn't passed yet within its grace_period after a boot (starting), " \
                 "and a machine flk is stopping, restarting or has paused for a backup. Stopped machines are skipped.",

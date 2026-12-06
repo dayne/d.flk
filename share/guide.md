@@ -194,7 +194,7 @@ To ask whether this flk has a setting, look for its `key` (such as
 
   `interval` (`"5m"`, `"1h"`, `90`): also try the check that often while the
   machine runs. `flk check` runs every check by hand; `flk-check.timer`
-  (`--install-service`) runs the ones with an interval, at most once a
+  (from `setup-host.sh`) runs the ones with an interval, at most once a
   minute. Each machine keeps its last results (`flk status`, `checks` in
   `status --json`), and a change is an event (`check.failed`,
   `check.recovered`). Checks report and never restart anything. A `log`

@@ -150,17 +150,20 @@ problems show up there with the fix. Then find the symptom below.
 
 **Can't start machines: /dev/kvm, groups**
 - `flk doctor` says `/dev/kvm` isn't accessible: `sudo {{SRC}}/setup-host.sh`,
-  then log out and back in.
+  then log out and back in. A tmux server of your own that was started
+  before then keeps the old groups even after a new login: restart it.
+- No sudo yourself: every root fix `flk doctor` and `flk-sanity.sh` print
+  reads "ask an admin to run: ...", with the whole path and your name.
 - "flk's tmux server started before you joined the kvm group": stop the
   machines, then `tmux -L flk kill-server`.
 
 **After a reboot nothing runs**
-- `flk doctor` "boot service": `sudo {{SRC}}/setup-host.sh --install-service`.
+- `flk doctor` "boot service": `sudo {{SRC}}/setup-host.sh`.
 - Now: `sudo {{SRC}}/setup-host.sh`, then `flk resume`.
 - Machines were killed at shutdown, not stopped (`flk events`: "the host
   went down with it running"): doctor's "not a flk service" warning says
   how to move them; "predates flk-tmux.service":
-  `sudo {{SRC}}/setup-host.sh --install-service`.
+  `sudo {{SRC}}/setup-host.sh`.
 
 - After restoring flk's state dir from a backup that skipped the
   machines' `rootfs.ext4` (copies of the release images): `flk resume`
@@ -171,7 +174,7 @@ problems show up there with the fix. Then find the symptom below.
 - needrestart restarted `flk-tmux.service`, which stops the machines
   gracefully first. Units installed before it learned to resume after a
   restart leave them stopped. Now: `flk resume`. For next time:
-  `sudo {{SRC}}/setup-host.sh --install-service` (doctor warns until then).
+  `sudo {{SRC}}/setup-host.sh` (doctor warns until then).
 
 **Where things are**
 - Machine files: `{{ROOT}}/apps/APP/machines/ID/` (console.log,

@@ -32,23 +32,23 @@ the agent itself when Go is installed; without Go, everything else works.
 # 0. Get the code
 git clone https://github.com/dayne/d.flk && cd d.flk
 
-# 1. Host deps (Ubuntu / CachyOS-Arch / Fedora; ./flk-sanity.sh prints yours)
-sudo apt install -y ruby tmux e2fsprogs fakeroot podman iproute2 nftables curl
-sudo pacman -S --needed ruby tmux e2fsprogs fakeroot podman iproute2 nftables curl procps-ng
-sudo dnf install -y ruby tmux e2fsprogs fakeroot podman iproute nftables procps-ng
-# Optional, for flk exec, flk ssh console and images without /bin/sh: Go (golang-go / go), or set FLK_GO
-# Optional, for flk ssh mount: sshfs (fuse-sshfs on Fedora)
+# 1. Set the host up: one run, as the user who will use flk (not root)
+./install.sh
+#    It lists every step and asks before doing it. Two parts:
+#    - root's: packages, the kvm group, a bridge and tap pool with NAT, port
+#      forwarding, and the boot units. With sudo it runs that for you
+#      (sudo ./setup-host.sh --user YOU). Without sudo it prints that one
+#      command for an admin and waits; when they have run it, it carries on.
+#      The command explains itself to someone who doesn't know flk, lists
+#      every change first (./setup-host.sh --plan needs no root), asks
+#      before each part, and says how to undo it.
+#    - yours, no root: Firecracker and a guest kernel, ~/.local/bin/flk,
+#      podman's short image names (the same as: ./bin/flk setup --fix).
+#    Then log in again once (the kvm group, and ~/.local/bin on PATH).
+#    Optional packages: Go for flk exec and flk ssh console, sshfs for
+#    flk ssh mount (sudo ./setup-host.sh --with go,sshfs).
 
-# 2. Root setup: kvm group, bridge, user-owned tap pool, NAT, port forwarding, and the
-#    boot units (networking, flk's tmux server, machines). Re-run after updating flk.
-#    (Without --install-service: networking only, and nothing comes back after a reboot.)
-sudo ./setup-host.sh --install-service
-
-# 3. Firecracker + guest kernel, PATH symlink, podman fix — all at once (no root)
-./bin/flk setup --fix   # downloads assets, creates ~/.local/bin/flk, fixes short image names
-# flk is on PATH once ~/.local/bin is (Ubuntu: log in again; else add it to your shell rc)
-
-# 4. Deploy the example
+# 2. Deploy the example
 cd examples/hello
 flk launch --no-deploy
 flk volumes create data --size 1
@@ -57,7 +57,9 @@ flk deploy
 curl http://172.30.0.10:8080/
 ```
 
-Day to day, nothing needs sudo after step 2.
+Day to day, nothing needs sudo after step 1. Re-run `sudo ./setup-host.sh`
+after updating flk when `flk doctor` says so. The steps by hand:
+`flk help install`.
 
 Not sure what's missing? `./flk-sanity.sh` checks the host (hardware, packages,
 groups, firewalls, then `flk doctor`) and prints the next thing to fix. Run it

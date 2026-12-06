@@ -3,7 +3,8 @@
 What's safe to do on the host, and what stops machines.
 
 **flk's services.** Three systemd units and a timer, from
-`sudo {{SRC}}/setup-host.sh --install-service`:
+`sudo {{SRC}}/setup-host.sh` (without sudo yourself: an admin runs it
+with `--user YOU`; `flk doctor` prints the whole command):
 - `flk-net.service`: the bridge, the tap pool and the nft rules, by running
   `/usr/local/libexec/flk-net` (a root-owned copy `setup-host.sh` installs,
   never a file in the checkout). Its stop
@@ -23,7 +24,7 @@ What's safe to do on the host, and what stops machines.
   It never touches a machine: checks only report (`flk help operate`).
 
 `flk doctor` checks they're installed and current; after updating flk,
-re-run `--install-service` when it says so (it doesn't stop machines).
+re-run `setup-host.sh` when it says so (it doesn't stop machines).
 
 **Upgrades.** `apt upgrade` is safe; expect a short stop of every machine
 if needrestart restarts `flk-tmux.service`. To avoid even that, tell

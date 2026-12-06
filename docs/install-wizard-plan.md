@@ -336,3 +336,11 @@ was not tried: the hello app ran from a new login.
 For a test run over ssh there: start it with a terminal (tmux, or `ssh
 -t`). A background job without one ignores Ctrl-C, and
 `05-cli/test_exit_codes` sends exactly that.
+
+## Step 8, done (2026-12-05)
+
+The README's quick start is `./install.sh`; help and command notes name
+a plain `setup-host.sh` (the old `--install-service` still works); the
+reasons and decisions are in `docs/history.md` ("Setup and host
+checks"); what is left is in `TODO.md` under the same heading. This
+plan is finished.
