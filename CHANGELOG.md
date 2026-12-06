@@ -26,6 +26,14 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+- `flk help --all --json` has `host_keys`: every `host.toml` key with its
+  `type` (string, number, list, table), whether `flk config set` can
+  write it (`settable`), and `min`/`max` where there is a range.
+  `config set peers=...` and `config unset peers` now say that `[peers]`
+  is a table to edit in the file (before: a value the settings then
+  refused), and the "Known keys" in their help no longer list it.
+  `flk help check` names the values of `changed` for app checks and for
+  host rows (asked by lazyflk).
 - `FLK_SSH` is a supported setting, not only a test hook: the ssh
   command for `-H` and `[flk] host`, split as a shell would, so it can
   carry options such as a shared connection (`ControlMaster`). rsync

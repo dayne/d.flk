@@ -106,19 +106,16 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
-- [ ] **Asked by lazyflk (2026-12-05, from its session; not built).**
-  (1) `flk config set`'s "Known keys" (`Host::KEYS`, in `help --all
-  --json` too) lists `peers`, which `config set peers=X` can't write (it
-  stores a string, and the settings then refuse it: `[peers]` is a
-  table). lazyflk builds its host settings form from that list and now
-  leaves `peers` out by name. Wanted, additive: leave table keys out of
-  the note, or say in `help --all --json` which host keys `config set`
-  can write and their type (number, list, string), so lazyflk needn't
-  guess numbers from `_keep` / `_days` / `_percent`. (2) In `flk check
-  --json` rows `changed` is a string (`failed`, `recovered`...) or
-  null, not a boolean, and a skipped row has `skipped` as the reason
-  text: the note flk left in lazyflk's TODO.md said otherwise. Name the
-  set of `changed` values in `flk help check`.
+- [ ] **Host keys with types (branch `lazyflk-requests`, 2026-12-05;
+  asked by lazyflk).** Additive, to tell lazyflk: `flk help --all
+  --json` has `host_keys`: `[{ name, type (string, number, list,
+  table), settable, min?, max? }]`, so its host settings form needn't
+  know key names or guess numbers from their endings. `config set` and
+  `unset` refuse a table key (`peers`) with "[peers] is a table...";
+  their "Known keys" note lists the settable ones only. `flk help
+  check` says `changed` is a word or null: `failed`, `recovered`,
+  `passed` for an app's check, `problem` or `recovered` for a host row;
+  `skipped` is a sentence.
 - [ ] **Deploy hooks of this host (on main 14d3109,
   2026-12-05).** Additive, to tell lazyflk: `flk config show` has
   `local_before` and `local_after` beside `preflight`; `flk deploy
