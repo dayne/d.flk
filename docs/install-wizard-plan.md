@@ -299,3 +299,40 @@ Where it differs from the order of work above:
   `flk-net` up and down in a private network namespace, the record and
   the checks with stand-ins, the wait and hand-over with a fake record.
   The trial is where the rest is first run.
+
+## The trial (2026-12-05, singularity: Ubuntu 26.04, user without sudo)
+
+It worked in one launch each. `./install.sh` listed the root part and
+waited; the admin ran `sudo .../setup-host.sh --user modzer0` (114
+minutes later); the wizard saw the record within seconds, asked its one
+question, downloaded Firecracker and the kernel, and ended with every
+check passing (exit 0). From a new login: `flk doctor` and
+`flk-sanity.sh` clean, a `flkt-hello` machine booted with a volume,
+answered on its address, reached the internet, and was destroyed.
+`tests/run.sh --no-install` there: 300 pass, 2 skipped (no huge page
+pool; the host's podman registries can't be hidden).
+
+This was the first real root run of the new `setup-host.sh` and the
+first real `flk-net up`: the units, the sudo rule, the bridge and the
+record all came out right.
+
+Found and fixed:
+
+- Ubuntu 26.04's sudo is sudo-rs, and its `visudo -cq` prints "parsed
+  OK" on stdout: that text became the sudoers check's status in the
+  record. Nothing read it wrongly, but the record was wrong.
+- `install.sh` said the PATH note three times at the end.
+- One test assumed whoever runs the tests has sudo.
+- A tmux server started before the kvm group keeps the old groups even
+  after a new login (the VM tests were skipped the first time for this
+  reason). `install.sh` now says so.
+
+Not seen: the admin's own screen (what they were asked and answered),
+so the wording for an admin is still judged only by us. ufw was
+installed but inactive, so an active ufw on a real host is still
+untested. "A machine boots through flk-tmux.service before a re-login"
+was not tried: the hello app ran from a new login.
+
+For a test run over ssh there: start it with a terminal (tmux, or `ssh
+-t`). A background job without one ignores Ctrl-C, and
+`05-cli/test_exit_codes` sends exactly that.

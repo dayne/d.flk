@@ -201,13 +201,19 @@ if [[ $rc -eq 1 ]]; then
 fi
 say "$(bold "flk is ready for $USER on $(hostname).")"
 if [[ $rc -eq 2 ]]; then
-  say "Things flk works without, which you can add later:"
-  grep -E '^ +!' <<<"$report" | sed 's/^/ /'
+  # the PATH note is said once, below
+  later=$(grep -E '^ +!' <<<"$report" | grep -v "isn't on PATH" || true)
+  if [[ -n $later ]]; then
+    say "Things flk works without, which you can add later:"
+    sed 's/^/ /' <<<"$later"
+  fi
 fi
 say
 if kvm_stale; then
   say "This shell was opened before you were in the kvm group: log out and in"
   say "again before you use flk here (or: newgrp kvm)."
+  say "A tmux server started before now keeps the old groups too, even after"
+  say "a new login: use a shell outside it, or restart it."
 fi
 if ! command -v flk >/dev/null 2>&1; then
   say "flk is at ~/.local/bin/flk, which this shell doesn't have on its PATH yet:"
