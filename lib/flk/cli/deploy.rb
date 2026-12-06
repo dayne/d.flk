@@ -352,7 +352,7 @@ module Flk
       plan = cfg ? cfg.backup : DEFAULT_BACKUP
       return nil unless plan["before_deploy"] || force
       return nil if a.volumes.none? { _1["attached_machine"] }
-      { root: Backup.root!(nil), plan: plan, keep: Backup.keep(plan["keep"]), hook_dir: cfg&.dir || Dir.pwd }
+      { root: Backup.root!(nil), plan: plan, keep: Backup.keep(plan), hook_dir: cfg&.dir || Dir.pwd }
     end
 
     # Backs up the volumes attached to m (stopped) for a roll to rel;
@@ -382,7 +382,7 @@ module Flk
       taken.each do |t|
         v = a.volumes.find { _1["id"] == t["volume_id"] } or next
         begin
-          copy_one(a, v, pre[:root], dest, t["file"], Backup.copy_keep(nil))
+          copy_one(a, v, pre[:root], dest, t["file"], Backup.copy_keep)
         rescue Error => e
           warn Util.yellow("  ⚠ #{e.message}; the backup itself is fine (again: flk volumes copy #{v['name']} --backup #{t['file']})")
           Events.emit("backup.copy_failed", app: a.name, machine: t["machine"], detail: "#{v['name']}: #{e.message}",

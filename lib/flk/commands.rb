@@ -480,6 +480,8 @@ module Flk
             summary: "Delete an unattached volume and its data (external volumes: unregister, keep the file)" },
           { name: "backup", args: "[ID|NAME...]",
             opts: [BACKUP_TO_OPT, ["--keep N", Integer, "Keep this many backups per volume (default: [flk.backup] keep, host backup_keep, 7)"],
+                   ["--keep-daily N", Integer, "Beside those, the newest good one of each of N days that have a backup (default: keep_daily, host backup_keep_daily, 0)"],
+                   ["--keep-weekly N", Integer, "The same for N weeks (default: keep_weekly, host backup_keep_weekly, 0)"],
                    ["--mode MODE", "stop, live or pause: override [flk.backup] mode"],
                    ["--if-changed", "For a scheduled job: make no backup when nothing is new since the newest good one"],
                    ["--no-check", "Skip the e2fsck of the copy"],
@@ -496,7 +498,9 @@ module Flk
             opts: [BACKUP_TO_OPT, ["--dest DEST", "Where to: a dir (another disk) or HOST:DIR (rsync over ssh) " \
                                                   "(default: backup_copy_to in ~/.config/flk/host.toml)"],
                    ["--backup BACKUP", "Which backup (default: the latest)"],
-                   ["--keep N", Integer, "Copies kept at DEST per volume (default: backup_copy_keep, else backup_keep, 7)"]],
+                   ["--keep N", Integer, "Copies kept at DEST per volume (default: backup_copy_keep, else backup_keep, 7)"],
+                   ["--keep-daily N", Integer, "Beside those, one of each of N days (default: backup_copy_keep_daily, else backup_keep_daily, 0)"],
+                   ["--keep-weekly N", Integer, "The same for N weeks (default: backup_copy_keep_weekly, else backup_keep_weekly, 0)"]],
             summary: "Copy backups to another disk or host (off this machine), then prune old copies there",
             notes: ["Copies go to DEST/APP/VOLUME/, like the backup dir. Ones already there are skipped, " \
                     "so it's safe to rerun. Remote copies use rsync over ssh with keys (BatchMode: no password prompts), " \

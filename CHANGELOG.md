@@ -26,6 +26,27 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+### Added
+
+- Backups kept by day and week, beside the newest N: `[flk.backup]
+  keep_daily = N` and `keep_weekly = N` in flk.toml, `backup_keep_daily`
+  and `backup_keep_weekly` in host.toml, `--keep-daily N` and
+  `--keep-weekly N` on `flk volumes backup`. Beside the newest `keep`,
+  the newest good backup of each of the last N days, and weeks, that
+  have one stays; a day or week without a backup uses no slot. Unset
+  (0), nothing changes. Copies at `backup_copy_to` have
+  `backup_copy_keep_daily` and `backup_copy_keep_weekly` (default: the
+  `backup_keep_*` ones) and the same options on `flk volumes copy`.
+  `flk help operate`, "A longer history".
+- `flk volumes backups --json`: each backup has `kept_as`, a list of
+  `last`, `daily`, `weekly` (empty: it goes at the next backup). The
+  table shows it as a column when a tier is set.
+
+### Fixed
+
+- A backup whose record (`.json`) is missing showed a `created_at`
+  that was off by the host's distance from UTC.
+
 ## 0.9.0 (2026-12-05)
 
 Installing for a user without sudo, in one launch each for the user and

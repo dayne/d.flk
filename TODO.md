@@ -106,6 +106,14 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Backups kept by day and week (branch `backup-tiers`,
+  2026-12-06).** Additive, to tell lazyflk: `volumes backups --json`
+  rows have `kept_as` (`["last", "daily", "weekly"]`, those that apply;
+  empty: pruned at the next backup). New host keys
+  (`backup_keep_daily`, `backup_keep_weekly`, `backup_copy_keep_daily`,
+  `backup_copy_keep_weekly`: numbers, 0 to 3650) arrive through
+  `host_keys`; new flk.toml keys `[flk.backup] keep_daily`,
+  `keep_weekly` through the config keys.
 - [ ] **Host keys with types (on main 5e9745d, 2026-12-05;
   asked by lazyflk).** Additive, to tell lazyflk: `flk help --all
   --json` has `host_keys`: `[{ name, type (string, number, list,

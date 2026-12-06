@@ -26,13 +26,12 @@ module Flk
         raise Error, "--mode must be stop, live or pause" unless AppConfig::BACKUP_MODES.include?(o[:mode])
         plan = plan.merge("mode" => o[:mode])
       end
-      keep = Backup.keep(o[:keep] || plan["keep"])
-      raise Error, "--keep must be at least 1" if keep < 1
+      keep = Backup.keep(plan, o)
       return if o[:if_changed] && backup_skipped?(a, vols, root, plan, cfg&.dir || Dir.pwd, copy: !o[:no_copy])
       failed = vols.reject do |v|
         backup_one(a, v, root, plan, keep, cfg&.dir || Dir.pwd, check: !o[:no_check])
         if (dest = Host.settings["backup_copy_to"]) && !o[:no_copy]
-          copy_one(a, v, root, Backup.copy_dest!(dest), nil, Backup.copy_keep(nil))
+          copy_one(a, v, root, Backup.copy_dest!(dest), nil, Backup.copy_keep)
         end
         true
       rescue Error => e
@@ -110,7 +109,7 @@ module Flk
                                       detail: "#{v['name']}: nothing new since #{b['file']} (#{why[v['id']]})",
                                       fields: { "volume" => v["name"], "file" => b["file"], "why" => why[v["id"]] })
         if dest && Array(b["copies"]).none? { _1["ok"] && !_1["pruned_at"] && _1["to"] == dest }
-          copy_one(a, v, root, dest, b["file"], Backup.copy_keep(nil))
+          copy_one(a, v, root, dest, b["file"], Backup.copy_keep)
         end
         true
       rescue Error => e
@@ -138,7 +137,7 @@ module Flk
                          "(#{space[:pruned].join(', ')})")
       end
       if space[:steady] > space[:available]
-        puts Util.yellow("  ⚠ #{keep} backups of #{v['name']} will take about #{Backup.gb(space[:steady])}; " \
+        puts Util.yellow("  ⚠ #{keep.tiers? ? "up to #{keep.most}" : keep} backups of #{v['name']} will take about #{Backup.gb(space[:steady])}; " \
                          "#{root} has room for about #{Backup.gb(space[:available])} (lower keep, or free space)")
       end
       m = volume_user(a, v)
@@ -266,8 +265,7 @@ module Flk
       a = app
       root = Backup.root!(o[:to])
       dest = Backup.copy_dest!(o[:dest] || Host.settings["backup_copy_to"])
-      keep = Backup.copy_keep(o[:keep])
-      raise Error, "--keep must be at least 1" if keep < 1
+      keep = Backup.copy_keep(o)
       vols = backup_volumes(a, args)
       raise Error, "#{a.name} has no volumes" if vols.empty?
       failed = vols.reject do |v|
@@ -299,14 +297,21 @@ module Flk
     def volumes_backups(args, o)
       a = app
       root = Backup.root!(o[:to])
-      rows = backup_volumes(a, args).flat_map { |v| Backup.list(root, a.name, v).map { _1.merge("volume" => v["name"]) } }
+      keep = Backup.keep((config_for(a.name)&.backup rescue nil))
+      rows = backup_volumes(a, args).flat_map do |v|
+        bs = Backup.list(root, a.name, v)
+        as = Backup.kept(bs.map { _1["file"] }, keep, bad: bs.reject { |b| Backup.good?(b) }.map { _1["file"] })
+        bs.map { _1.merge("volume" => v["name"], "kept_as" => as.fetch(_1["file"], [])) }
+      end
       return puts(JSON.pretty_generate(rows)) if o[:json]
       return puts("No backups of #{a.name} in #{root}") if rows.empty?
-      Util.table(%w[VOLUME BACKUP CREATED USED MODE CHECK VERIFIED COPIES],
+      kept = keep.tiers? ? ["KEPT AS"] : [] # with only a count, the list's order says it
+      Util.table(%w[VOLUME BACKUP CREATED USED MODE CHECK VERIFIED COPIES] + kept,
                  rows.map { [_1["volume"], _1["file"], Util.ago(_1["created_at"]) + (_1["checked_at"] ? " (current #{Util.ago(_1['checked_at'])})" : ""), Backup.gb(_1["bytes_used"]),
                              _1["mode"] || "-", _1["check"] || "-",
                              _1["verified_at"] ? "#{_1['verify']} #{Util.ago(_1['verified_at'])}" : "-",
-                             Array(_1["copies"]).reject { |c| c["pruned_at"] }.map { |c| "#{c['ok'] ? '' : 'FAILED '}#{c['to']}" }.join(", ").then { |s| s.empty? ? "-" : s }] })
+                             Array(_1["copies"]).reject { |c| c["pruned_at"] }.map { |c| "#{c['ok'] ? '' : 'FAILED '}#{c['to']}" }.join(", ").then { |s| s.empty? ? "-" : s },
+                             *(kept.any? ? [_1["kept_as"].empty? ? "goes at the next backup" : _1["kept_as"].join(", ")] : [])] })
     end
 
     def volumes_verify(args, o)
