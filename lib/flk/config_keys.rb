@@ -108,6 +108,7 @@ module Flk
       ["flk.backup", "settle", "integer", 5, "Seconds between the pre hooks and the copy.", :flk],
       ["flk.backup", "keep", "integer", nil, "Backups kept per volume (default: the host's backup_keep, else 7).", :flk],
       ["flk.backup", "verify", "string", nil, "A host command that checks a backup (FLK_BACKUP is the image); exit 0 means good.", :flk],
+      ["flk.backup", "changed", "string", nil, "A host command asked by `volumes backup --if-changed`: exit 10 means nothing is new (skip), anything else backs up.", :flk],
       ["flk.backup", "before_deploy", "boolean", false, "Back up each machine's volumes while it's stopped for a deploy or rollback.", :flk]
     ].freeze
 

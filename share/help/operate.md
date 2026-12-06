@@ -64,7 +64,9 @@ failing. Two of them have a host setting (`flk config set`):
 `disk_warn_percent` (90: warn when a disk is that full) and
 `backup_warn_days` (unset: when set, warn when a volume that is being
 backed up has no backup that recent, which is how a backup job that
-silently stopped shows).
+silently stopped shows). A job that runs `flk volumes backup
+--if-changed` and finds nothing new keeps the check quiet without
+copying: the age counts from its last look.
 
 Checks only report: flk never restarts a machine over one. A check that
 hasn't passed yet within its `grace_period` after a boot is "starting",
@@ -267,6 +269,22 @@ On a schedule, with a systemd user timer (no root;
     WantedBy=timers.target
 
     systemctl --user daemon-reload && systemctl --user enable --now flk-backup-APP.timer
+
+**Quiet days.** A backup every night of a world nobody touched pushes
+older, different backups out of `keep`. Have the job run
+`flk -a APP volumes backup --if-changed` instead: it makes no backup when
+nothing is new since the newest good one, and says so (`backup.skipped`
+in `flk events`). What "new" means:
+- no machine is running on the volume (a parked game): its image was
+  written since that backup. Nothing to set up.
+- a machine is running: flk can't tell, so it asks the app. In flk.toml,
+  `[flk.backup] changed = "bin/anyone-played"`: exit 10 for "nothing
+  new", anything else backs up (`flk help --all`, Config). Without the
+  hook a running machine is always backed up.
+A skip marks the newest backup as still current, and `flk doctor`'s
+backup-age warnings count from that, so they stay quiet through a quiet
+month and still show a job that died. If that backup's copy to
+`backup_copy_to` is missing, the skipping run makes it.
 
 Machines deployed before flk had `live` backups write their cache out
 lazily (up to 35s): redeploy them, or use `settle = 35` until then.

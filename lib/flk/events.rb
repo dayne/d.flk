@@ -30,6 +30,7 @@ module Flk
       "deploy.failed" => "a deploy or rollback stopped (detail: why)",
       "backup.succeeded" => "a volume backup was made (detail: file, check)",
       "backup.failed" => "a volume backup failed",
+      "backup.skipped" => "backup --if-changed found nothing new and made no backup (detail: since which one, and why)",
       "backup.copied" => "a backup was copied to backup_copy_to",
       "backup.copy_failed" => "copying a backup elsewhere failed",
       "volume.restored" => "a volume's data was replaced from a backup",

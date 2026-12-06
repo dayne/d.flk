@@ -271,6 +271,17 @@ To ask whether this flk has a setting, look for its `key` (such as
   `FLK_APP`, `FLK_VOLUME` and `FLK_BACKUP_REASON` (`backup`,
   `before_deploy` or `verify`); exit 0 means good. It can read files without
   mounting: `debugfs -R 'stat /world/level.dat' "$FLK_BACKUP"`.
+  `changed`: a host command that `flk volumes backup --if-changed` (what
+  a scheduled job runs) asks before it copies anything: exit 10 means
+  nothing is new since the newest good backup, so none is made; any other
+  exit, a failure or a hang backs up. It runs in the flk.toml's directory
+  with `FLK_APP`, `FLK_VOLUMES` and `FLK_NEWEST_BACKUP` (that backup's
+  time; `FLK_NEWEST_BACKUP_EPOCH` in seconds), and its last line is the
+  reason in the `backup.skipped` event. A volume no machine is running on
+  needs no hook: nothing is new if its image wasn't written since. A
+  skip marks the backup as still current (`checked_at` in `volumes
+  backups --json`), which is what the host's backup-age checks count
+  from. Backups by hand and before a deploy never ask.
   `before_deploy = true`: deploys and rollbacks back up each machine's
   volumes while it's stopped for the update (a full copy unless the backup
   dir is on XFS/btrfs with the volumes: it adds to the downtime). If the new

@@ -155,9 +155,40 @@ test_extend_grows_a_stopped_volume() {
 # writes are refused
 test_files_reads_but_wont_write_a_running_volume() {
   local out
+  # the guest writes its cache out within seconds of a boot: wait for the file
+  wait_until 20 sh -c "'$FLK_BIN' -a '$APP' files ls world:/world 2>/dev/null | grep -q level.json" || true
   out=$(flk files ls world:/world 2>&1) || fail "ls failed: $out"
   assert_contains "$out" "level.json"
   assert_contains "$out" "in use by a running machine"
   out=$(flk files mkdir world:/x 2>&1) && fail "wrote to a running machine's volume"
   assert_contains "$out" "stop it first"
+}
+
+# A scheduled job's backup of a running machine: the app's own test decides
+# (gamebus #4). Then valheim #7: a machine stopped on purpose is backed up
+# once more, and after that there is nothing new, with no test at all.
+test_if_changed_asks_the_app_then_knows_a_parked_machine() {
+  local out was id pid
+  newest() { backups_json | json_get 0.file; }
+  id=$(machine_id); pid=$(flk machine list --json | json_get 0.pid)
+  sleep 1; was=$(newest)
+  out=$(flk volumes backup --to "$BK" --if-changed 2>&1) || fail "--if-changed failed: $out"
+  [[ $(newest) != "$was" ]] || fail "a running machine with no changed hook wasn't backed up: $out"
+  toml_append "  changed = 'echo nobody on; exit 10'"
+  was=$(newest); : >"$APP_DIR/hooks.txt"
+  out=$(flk volumes backup --to "$BK" --if-changed 2>&1) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was (changed hook: nobody on); no backup made"
+  assert_eq "$was" "$(newest)" "no backup"
+  assert_eq "" "$(cat "$APP_DIR/hooks.txt")" "the pre and post hooks didn't run"
+  assert_eq "$pid" "$(flk machine list --json | json_get 0.pid)" "the machine wasn't touched"
+  sed -i '/changed = /d' "$APP_DIR/flk.toml"
+  flk machine stop "$id" >/dev/null || fail "stop failed"
+  sleep 1
+  out=$(flk volumes backup --to "$BK" --if-changed 2>&1) || fail "--if-changed failed: $out"
+  [[ $(newest) != "$was" ]] || fail "what the machine wrote before it stopped wasn't backed up: $out"
+  was=$(newest)
+  out=$(flk volumes backup --to "$BK" --if-changed 2>&1) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was (no machine running, and the volume wasn't written since)"
+  assert_eq "$was" "$(newest)" "a parked machine isn't copied again"
+  assert_eq stopped "$(flk machine list --json | json_get 0.state)" "it stays stopped"
 }

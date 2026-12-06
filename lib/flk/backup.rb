@@ -272,16 +272,22 @@ module Flk
 
     # [ok, combined output]
     def run_hook(cmd, dir, env)
+      code, out = run_hook_status(cmd, dir, env)
+      [code == 0, out]
+    end
+
+    # [exit status (nil: timed out or killed), combined output]
+    def run_hook_status(cmd, dir, env)
       out = +""
       Open3.popen2e(env, "sh", "-c", cmd, chdir: dir, in: File::NULL) do |_i, oe, th|
         reader = Thread.new { oe.each_line { out << _1 } }
         unless Util.wait_for(HOOK_TIMEOUT, 0.1) { !th.alive? }
           VM.kill(th.pid, "KILL")
           reader.join(1)
-          return [false, "#{out}timed out after #{HOOK_TIMEOUT}s"]
+          return [nil, "#{out}timed out after #{HOOK_TIMEOUT}s"]
         end
         reader.join
-        [th.value.success?, out]
+        [th.value.exitstatus, out]
       end
     end
 
@@ -402,6 +408,23 @@ module Flk
         next unless copies.any? { _1["to"] == dest && _1["ok"] && !_1["pruned_at"] }
         update_meta(path, "copies" => copies.map { _1["to"] == dest && _1["ok"] && !_1["pruned_at"] ? _1.merge("pruned_at" => Util.now) : _1 })
       end
+    end
+
+    # Usable to restore from: the copy has no errors and no check of it failed.
+    def good?(b) = b["check"] != "errors" && !%w[errors hook_failed].include?(b["verify"])
+
+    def time_of(s) = (Time.parse(s.to_s) rescue nil)
+
+    # When these backups were last known to be up to date: the newest was
+    # made, or a later `backup --if-changed` found nothing new since it
+    # ("checked_at"). Time or nil.
+    def fresh_at(backups) = backups.flat_map { [time_of(_1["created_at"]), time_of(_1["checked_at"])] }.compact.max
+
+    # The same for the copies at dest: the newest copy was made, or a
+    # backup that has a copy there was found still current.
+    def copy_fresh_at(backups, dest)
+      here = backups.select { |b| Array(b["copies"]).any? { _1["ok"] && !_1["pruned_at"] && _1["to"] == dest } }
+      [newest_copy(backups, dest), *here.map { time_of(_1["checked_at"]) }].compact.max
     end
 
     # The newest successful copy to dest of any of these backups that's still
