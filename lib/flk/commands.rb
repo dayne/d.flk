@@ -236,7 +236,8 @@ module Flk
                          "null before a deploy); flk build checks the image as it is now."] },
                { name: "set", args: "KEY=VALUE...",
                  summary: "Set host-level config values in #{Host::PATH}",
-                 notes: ["Known keys: #{Host::KEYS.join(', ')}",
+                 notes: ["Known keys: #{Host::SETTABLE.join(', ')}. Tables (#{Host::TABLES.map { "[#{_1}]" }.join(', ')}) are " \
+                         "edited in the file. flk help --all --json lists every key with its type (host_keys).",
                          "Examples: flk config set backup_dir=/mnt/backups   flk config set backup_keep=5   " \
                          "flk config set bind=10.0.0.5,10.0.0.6",
                          "bind=A,B (a comma) writes a list; one address stays a string.",
@@ -247,7 +248,7 @@ module Flk
                          "replaced (a bad value leaves it unchanged). Run `flk doctor` to verify."] },
                { name: "unset", args: "KEY...",
                  summary: "Remove host-level config values from #{Host::PATH} (flk's defaults apply)",
-                 notes: ["Known keys: #{Host::KEYS.join(', ')}. A key that isn't set is reported, not an error.",
+                 notes: ["Known keys: #{Host::SETTABLE.join(', ')}. A key that isn't set is reported, not an error.",
                          "Checked like set before the file is replaced."] }] },
 
       { name: "machine", aliases: %w[machines m], group: "Machines", default_sub: "list",
@@ -318,8 +319,9 @@ module Flk
                 "A log check is a fact of the boot: once its line is found it stays passed until the next boot. " \
                 "It reads the whole boot's console output, like flk logs --boot.",
                 "--json prints [{ app, machine, name, type, what, interval, ok, at, since, detail?, changed?, skipped? }]: " \
-                "ok is null with skipped (why it wasn't run or counted); changed is failed, recovered or passed when this run " \
-                "changed the result. Exit code #{CLI_CHECK_FAILED} when a check it ran is failing.",
+                "ok is null with skipped (a sentence: why it wasn't run or counted); changed is a word, or null when this run " \
+                "changed nothing: failed, recovered or passed (the boot's first pass) for an app's check, problem or " \
+                "recovered for a host row. Exit code #{CLI_CHECK_FAILED} when a check it ran is failing.",
                 "--host runs the host's checks, the ones flk doctor shows (bridge, units, the port helper, room on the disks, " \
                 "backups and their copies...), keeps each result, and sends an event when one changes: host.problem when a " \
                 "check starts to warn or fail, host.recovered when it passes again (the first run only takes stock). " \
@@ -770,6 +772,8 @@ module Flk
         "commands" => LIST.map { ser.call(_1) },
         # flk.toml keys: { key, table, name, type, default, flk_only, read, doc }
         "config_keys" => ConfigKeys.all,
+        # host.toml keys: { name, type (string, number, list, table), settable (by flk config set), min?, max? }
+        "host_keys" => Host.keys_info,
         "topics" => TOPICS
       }
     end

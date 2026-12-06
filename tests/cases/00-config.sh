@@ -373,6 +373,20 @@ test_config_set_and_unset() {
   assert_eq "backup_keep = 4" "$(cat "$h")" "a rejected set leaves the file as it was"
   out=$(FLK_HOST_CONFIG="$h" flk config unset nope 2>&1) && fail "unset of an unknown key passed"
   assert_contains "$out" "unknown config key 'nope'"
+  # asked by lazyflk: a table can't be written this way, and says so; the
+  # keys, their types and which can be set are in help --all --json
+  for out in "set peers=nexus" "unset peers"; do
+    out=$(FLK_HOST_CONFIG="$h" flk config $out 2>&1) && fail "config $out passed"
+    assert_contains "$out" "[peers] is a table"
+  done
+  assert_eq "backup_keep = 4" "$(cat "$h")" "nothing written"
+  [[ $(flk help config set) != *"name, peers"* ]] || fail "config set's known keys still list peers as one of them"
+  assert_eq "bind:list:true disk_warn_percent:number:true:1-100 peers:table:false" "$(flk help --all --json | ruby -rjson -e '
+    k = JSON.parse($stdin.read)["host_keys"].to_h { [_1["name"], _1] }
+    puts %w[bind disk_warn_percent peers].map { |n| [n, k[n]["type"], k[n]["settable"], (k[n]["min"] && "#{k[n]["min"]}-#{k[n]["max"]}")].compact.join(":") }.join(" ")')" "host_keys"
+  # every number key is written as a number
+  FLK_HOST_CONFIG="$h" flk config set backup_copy_keep=3 backup_copy_warn_days=9 >/dev/null || fail "config set of number keys"
+  grep -qx 'backup_copy_keep = 3' "$h" && grep -qx 'backup_copy_warn_days = 9' "$h" || fail "numbers not written as numbers: $(cat "$h")"
 }
 
 # flk's exec and udp checks, and [deploy] preflight (M6 checks).

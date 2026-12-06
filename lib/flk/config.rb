@@ -543,8 +543,25 @@ module Flk
     KEYS = %w[backup_dir backup_keep address bind backup_copy_to backup_copy_keep backup_copy_warn_days
               backup_warn_days disk_warn_percent name peers].freeze
     NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650 }.freeze
+    # What each setting holds: string, number (a whole one), list (one
+    # string, or several: KEY=A,B) or table. `flk config set` writes all
+    # but tables, which are edited in the file. Tools build their settings
+    # forms from this (flk help --all --json, host_keys).
+    TYPES = { "backup_dir" => "string", "backup_keep" => "number", "address" => "string", "bind" => "list",
+              "backup_copy_to" => "string", "backup_copy_keep" => "number", "backup_copy_warn_days" => "number",
+              "backup_warn_days" => "number", "disk_warn_percent" => "number", "name" => "string", "peers" => "table" }.freeze
+    SETTABLE = KEYS.reject { TYPES[_1] == "table" }.freeze
+    TABLES = (KEYS - SETTABLE).freeze
 
     module_function
+
+    # [{ name, type, settable, min?, max? }] for every known key.
+    def keys_info
+      KEYS.map do |k|
+        h = { "name" => k, "type" => TYPES.fetch(k), "settable" => SETTABLE.include?(k) }
+        (r = NUMBERS[k]) ? h.merge("min" => r.min, "max" => r.max) : h
+      end
+    end
 
     def settings(path = PATH)
       return {} unless File.exist?(path)

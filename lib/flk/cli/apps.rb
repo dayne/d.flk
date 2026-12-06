@@ -309,16 +309,15 @@ module Flk
       end
     end
 
-    # Keys whose value may be a list: KEY=A,B writes ["A", "B"].
-    LIST_KEYS = %w[bind].freeze
 
     def config_set(args, _o)
       updates = args.map do |arg|
         key, _, raw = arg.partition("=")
         raise Error, "expected KEY=VALUE, got: #{arg}" unless arg.include?("=")
         host_key!(key)
-        next [key, raw.split(",").map(&:strip)] if LIST_KEYS.include?(key) && raw.include?(",")
-        next [key, raw] unless key.end_with?("_keep", "_days", "_percent")
+        # a list key: KEY=A,B writes ["A", "B"]; one value stays a string
+        next [key, raw.split(",").map(&:strip)] if Host::TYPES[key] == "list" && raw.include?(",")
+        next [key, raw] unless Host::TYPES[key] == "number"
         [key, Integer(raw, 10)] rescue raise(Error, "#{key} must be a whole number, got: #{raw}")
       end.to_h
 
@@ -352,7 +351,11 @@ module Flk
     end
 
     def host_key!(key)
-      raise Error, "unknown config key '#{key}' (known: #{Host::KEYS.join(', ')})" unless Host::KEYS.include?(key)
+      if Host::TABLES.include?(key)
+        raise Error, "[#{key}] is a table: flk config set and unset don't write those; edit #{Host::PATH} " \
+                     "(see it with: flk config show --host)"
+      end
+      raise Error, "unknown config key '#{key}' (known: #{Host::SETTABLE.join(', ')})" unless Host::KEYS.include?(key)
     end
 
     def host_lines = File.exist?(Host::PATH) ? File.readlines(Host::PATH) : []
