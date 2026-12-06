@@ -301,6 +301,8 @@ module Flk
         puts JSON.pretty_generate("file" => config.path, "parsed" => config.data, "machine_config" => config.machine_config,
                                   "preflight" => config.preflight, # [deploy] preflight, run on the host
                                   "before_roll" => config.before_roll,
+                                  "local_before" => config.local_before, # run where flk deploy is typed
+                                  "local_after" => config.local_after,
                                   "warnings" => warning_strings(config),
                                   # what the deploy of the release the machines are on saw in its image (flk build: now)
                                   "image_warnings" => rel ? Array(rel["warnings"]) : nil)

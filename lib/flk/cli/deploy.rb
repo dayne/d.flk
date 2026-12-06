@@ -73,6 +73,63 @@ module Flk
       if @app_name && @app_name != cfg.app
         raise Error, "-a #{@app_name} doesn't match app '#{cfg.app}' in #{File.basename(cfg.path)}"
       end
+      # a deploy sent here from another host: its hooks ran there
+      return deploy_here(cfg, o) if ENV["FLK_ORIGIN"]
+      a = App.new(cfg.app)
+      with_local_deploy_hooks(cfg, cfg.app, Peer.self_name, skip: o[:no_local_hooks],
+                                                            release: -> { a.exists? ? a.current_release&.dig("version") : nil }) do
+        deploy_here(cfg, o)
+        true
+      end
+    end
+
+    # [deploy] local_before and local_after: commands of the place the
+    # deploy was typed at, around the whole of it, wherever the app runs
+    # (m.gamebus BUGS.flk.md #5: tell a hub on this host that a planned
+    # stop is coming, and that it is over). Run in the config's directory
+    # with FLK_APP, FLK_DEPLOY_HOST (where the app runs) and FLK_RELEASE
+    # (the app's current release at that moment: the old one before, and
+    # after a deploy that failed).
+    #
+    # local_before failing stops the deploy before anything is sent, built
+    # or changed. local_after runs whenever local_before passed, however
+    # the deploy ended (an error, Ctrl-C, TERM), with FLK_DEPLOY_RESULT =
+    # succeeded or failed; its own failure is a warning. The block is the
+    # deploy: false means it failed. A flk that is killed outright (KILL,
+    # a host that loses power) runs nothing.
+    def with_local_deploy_hooks(cfg, app_name, host, skip:, release:)
+      before, after = cfg.local_before, cfg.local_after
+      return yield unless before || after
+      if skip
+        puts Util.yellow("Skipping [deploy] local_before and local_after (--no-local-hooks)")
+        return yield
+      end
+      env = lambda do
+        { "FLK_APP" => app_name, "FLK_DEPLOY_HOST" => host, "FLK_RELEASE" => (release.call rescue nil).to_s }
+      end
+      begin
+        deploy_hook!("local_before", before, cfg, env.call)
+      rescue Error => e
+        raise Error, "#{e.message}\nThe deploy didn't start: nothing was sent, built or changed."
+      end
+      result = "failed"
+      begin
+        ok = yield
+        result = "succeeded" unless ok == false
+        ok
+      ensure
+        begin
+          deploy_hook!("local_after", after, cfg, env.call.merge("FLK_DEPLOY_RESULT" => result))
+        rescue Error => e
+          warn Util.yellow("⚠ #{e.message} (the deploy itself #{result})")
+        end
+      end
+    end
+
+    HOOK_TITLES = { "preflight" => "Preflight", "before_roll" => "Before the roll",
+                    "local_before" => "Before the deploy, here", "local_after" => "After the deploy, here" }.freeze
+
+    def deploy_here(cfg, o)
       a = App.new(cfg.app)
       a.create! unless a.exists?
       config_warnings(cfg)
@@ -219,7 +276,7 @@ module Flk
     # Runs a [deploy] hook; raises with its last line when it fails.
     def deploy_hook!(key, cmd, cfg, env)
       return unless cmd
-      puts "==> #{key == 'preflight' ? 'Preflight' : 'Before the roll'}: #{cmd}"
+      puts "==> #{HOOK_TITLES.fetch(key)}: #{cmd}"
       last = nil
       st = Open3.popen2e(env, "sh", "-c", cmd, chdir: cfg.dir, in: File::NULL) do |_i, out, t|
         out.each_line do |l|

@@ -45,6 +45,7 @@ Change things
   [checks.NAME] interval = "5m"      also while it runs (flk-check.timer); flk status shows the results
   [deploy] preflight = "CMD"         a host check before the build; non-zero stops the deploy
   [deploy] before_roll = "CMD"       a host check after the build, just before the machines; the same
+  [deploy] local_before / local_after  commands where flk deploy is typed, around the whole deploy
 
 Data
   flk volumes backup [NAME]          copy to backup_dir (~/.config/flk/host.toml) or --to DIR

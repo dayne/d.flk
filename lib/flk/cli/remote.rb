@@ -39,16 +39,27 @@ module Flk
       app_name = @app_name || cfg&.app
       warn "flk: on #{host}#{" ([flk] host in #{File.basename(cfg.path)})" if !explicit && cfg&.host == host}" if $stderr.tty?
 
-      dir = env = nil
-      if SYNCED.include?(name)
-        cfg = config_to_send(name, host, argv) || cfg
-        dir, env = send_source(host, cfg)
+      go = lambda do
+        dir = env = nil
+        if SYNCED.include?(name)
+          cfg = config_to_send(name, host, argv) || cfg
+          dir, env = send_source(host, cfg)
+        end
+        remote_argv = [*(["-a", @app_name] if @app_name), *argv]
+        # status, logs... in the app's directory here mean that app there
+        remote_argv = ["-a", app_name, *argv] if !@app_name && app_name && !dir && !host_level?(name, argv)
+        Peer.run(host, remote_argv, dir: dir, env: env || {}, stdin: WANTS_STDIN.include?(name))
       end
-      remote_argv = [*(["-a", @app_name] if @app_name), *argv]
-      # status, logs... in the app's directory here mean that app there
-      remote_argv = ["-a", app_name, *argv] if !@app_name && app_name && !dir && !host_level?(name, argv)
-
-      code = Peer.run(host, remote_argv, dir: dir, env: env || {}, stdin: WANTS_STDIN.include?(name))
+      code = nil
+      hooks_cfg = name == "deploy" ? (config_to_send(name, host, argv) || cfg) : nil
+      if hooks_cfg
+        # the hooks of the place the deploy is typed at run here, around
+        # all of it: before anything is sent, and after it is over there
+        with_local_deploy_hooks(hooks_cfg, hooks_cfg.app, host, skip: argv.include?("--no-local-hooks"),
+                                                                release: -> { peer_release(host, hooks_cfg.app) }) { (code = go.call).zero? }
+      else
+        code = go.call
+      end
       if code == Peer::SSH_FAILED
         warn "#{Util.red('Error:')} flk #{name} didn't run: no ssh connection to #{host} (#{[*Peer.ssh, Peer.dest(host)].join(' ')})"
         warn "Next: flk peers   or, to act on this host: flk -H local #{argv.join(' ')}"
@@ -56,6 +67,14 @@ module Flk
       remember_peer_app(name, argv, host, cfg, code)
       exit code unless code.zero?
       true
+    end
+
+    # The app's current release on the peer, or nil (not there yet, or no answer).
+    def peer_release(host, app_name)
+      out, _err, code = Peer.capture(host, ["-a", app_name, "status", "--json"], timeout: 10)
+      code.zero? ? JSON.parse(out).dig("app", "release", "version") : nil
+    rescue JSON::ParserError
+      nil
     end
 
     # [host, explicit]: explicit when -H or FLK_HOST named it.
