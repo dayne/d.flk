@@ -58,17 +58,19 @@ docs/history.md).
 
 ## Setup and host checks
 
-- [ ] **Installing for a user without sudo: two wizards, one launch each**
-  (Dayne, 2026-12-05). Planned, not built: `docs/install-wizard-plan.md`
-  (what is wrong today, what Dayne decided, the order of work, the trial
-  on a remote Ubuntu server). Its step 1, a root-owned copy of the
-  networking script, is a fix by itself: today `flk-net.service` runs
-  the checkout's `setup-host.sh` as root.
-- [ ] **The root-owned `flk-net` is on main (f8da16f)** (was branch
-  `install-root-copy`, 2026-12-05): `sudo setup-host.sh --install-service`
-  once on mud and on nexus (Dayne); doctor's "boot service" line warns
-  until then. It is step 1 of the install plan (branch `install-wizard`,
-  `docs/install-wizard-plan.md`).
+- [ ] **The new host setup, once on mud and on nexus** (Dayne):
+  `sudo /home/dayne/flk/setup-host.sh --user dayne` on mud and `sudo
+  /home/dayne/Projects/d.flk/setup-host.sh --user dayne` on nexus. Until
+  then `flk-net.service` there runs the checkout's `setup-host.sh` as
+  root at boot, and doctor's "boot service" line warns. Port forwards
+  drop for a moment.
+- [ ] **Left over from the install for a user without sudo** (on main
+  721e8c9, 2026-12-05; `docs/history.md`, `docs/install-wizard-plan.md`
+  "The trial"). Not yet seen: how the admin part reads to an admin who
+  doesn't know flk (ask the one on singularity); `setup-host.sh` with
+  an active ufw; a machine booting through `flk-tmux.service` before
+  the user has logged in again; `install.sh` for a user who has sudo
+  (it then runs the root part itself: only its hand-over is tested).
 - [ ] **Firewall and distro paths are untested on real hosts.** Only Ubuntu
   with Docker's firewall rules has been run end to end. These were written
   blind and need one pass each on a real host:
