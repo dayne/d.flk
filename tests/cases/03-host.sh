@@ -419,16 +419,16 @@ test_one_package_list() {
   # the file: six tab-separated fields, a known need, no command twice
   out=$(grep -v '^#' "$FLK_SRC/share/packages.tsv" | awk -F'\t' 'NF != 6 || $5 !~ /^(required|engine|docker|optional)$/ || seen[$1]++')
   [[ -z $out ]] || fail "share/packages.tsv has a bad line: $out"
-  # flk reads it
-  out=$(ruby -I"$FLK_SRC/lib" -rflk -e 'P = Flk::Packages
+  # flk reads it (worded for a user without sudo, so it reads the same for anyone running this)
+  out=$(FLK_NO_SUDO=1 ruby -I"$FLK_SRC/lib" -rflk -e 'P = Flk::Packages
     puts P.package_for("mkfs.ext4", "apt"), P.package_for("ip", "dnf"), P.package_for("sysctl", "pacman"), P.package_for("nosuch", "apt")
     puts P.manager("ID=ubuntu\nID_LIKE=debian\n"), P.manager("ID=cachyos\nID_LIKE=arch\n"), P.manager("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"), P.manager("ID=void\n").inspect
     puts P.install_command(%w[tmux ruby tmux], "apt"), P.install_command(%w[tmux], "pacman"), P.install_command(%w[tmux], nil)
     puts P.all.count { _1["need"] == "optional" }')
   assert_eq "e2fsprogs iproute procps-ng nosuch" "$(sed -n 1,4p <<<"$out" | tr '\n' ' ' | sed 's/ $//')" "package names"
   assert_eq "apt pacman dnf nil" "$(sed -n 5,8p <<<"$out" | tr '\n' ' ' | sed 's/ $//')" "package managers"
-  assert_eq "sudo apt install -y tmux ruby" "$(sed -n 9p <<<"$out")"
-  assert_eq "sudo pacman -S --needed tmux" "$(sed -n 10p <<<"$out")"
+  assert_eq "ask an admin to run: sudo apt install -y tmux ruby" "$(sed -n 9p <<<"$out")"
+  assert_eq "ask an admin to run: sudo pacman -S --needed tmux" "$(sed -n 10p <<<"$out")"
   assert_eq "install: tmux" "$(sed -n 11p <<<"$out")"
   assert_eq 2 "$(sed -n 12p <<<"$out")" "optional packages (go, sshfs)"
   # sanity and the plan read the same file: a command that isn't there
@@ -464,7 +464,8 @@ test_root_checks_and_the_record() {
   printf '#!/bin/sh\nprintf "Status: active\\n\\nAnywhere on flkbr9 ALLOW FWD Anywhere\\nAnywhere ALLOW FWD Anywhere on flkbr9\\n"\n' >"$d/bin/ufw"
   printf '#!/bin/sh\nexit 1\n' >"$d/bin/iptables"       # no DOCKER-USER chain
   printf '#!/bin/sh\nexit 1\n' >"$d/bin/firewall-cmd"   # not running
-  printf '#!/bin/sh\nexit 0\n' >"$d/bin/visudo"
+  # sudo-rs's visudo says so on stdout even with -q (Ubuntu 26.04)
+  printf '#!/bin/sh\necho "$3: parsed OK"\nexit 0\n' >"$d/bin/visudo"
   chmod +x "$d"/bin/*
   echo "flkuser ALL=(root) NOPASSWD: /usr/local/libexec/flk-ports" >"$d/sudoers"
   local out; out=$(root_record "$d") || fail "write_record failed with everything in order: $out"

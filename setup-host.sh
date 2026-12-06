@@ -142,7 +142,7 @@ install_port_helper() {
   mv "$helper.new" "$helper"
   local tmp; tmp=$(mktemp)
   sudoers_line > "$tmp"
-  visudo -cqf "$tmp" || { rm -f "$tmp"; echo "generated sudoers rule failed validation" >&2; exit 1; }
+  visudo -cqf "$tmp" >/dev/null || { rm -f "$tmp"; echo "generated sudoers rule failed validation" >&2; exit 1; }
   install -o root -g root -m 0440 "$tmp" "$sudoers"
   rm -f "$tmp"
 }
@@ -198,7 +198,7 @@ root_check_docker() {
   fi
 }
 root_check_sudoers() {
-  if [[ -f $sudoers ]] && grep -qxF "$(sudoers_line)" "$sudoers" && visudo -cqf "$sudoers" 2>/dev/null; then
+  if [[ -f $sudoers ]] && grep -qxF "$(sudoers_line)" "$sudoers" && visudo -cqf "$sudoers" >/dev/null 2>&1; then
     printf 'pass\t%s may run %s without a password\n' "$user" "$helper"
   else
     printf 'fail\t%s has no valid rule for %s\n' "$sudoers" "$user"
