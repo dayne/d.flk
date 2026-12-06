@@ -57,6 +57,7 @@ test_pause_mode_keeps_the_machine() {
   local boots out; boots=$(mcq flk.boots)
   out=$(flk volumes backup --to "$BK" --mode pause) || fail "pause backup failed: $out"
   assert_contains "$out" "machine paused"
+  assert_eq "backup backup" "$(ev_field machine.paused reason) $(ev_field machine.resumed reason)" "why it was frozen (gamebus #2)"
   wait_mc 10
   assert_eq "$boots" "$(mcq flk.boots)" "same boot after pause"
 }
@@ -65,6 +66,13 @@ test_stop_mode_restarts_the_machine() {
   local boots out; boots=$(mcq flk.boots)
   out=$(flk volumes backup --to "$BK" --mode stop) || fail "stop backup failed: $out"
   assert_contains "$out" "machine down"
+  # gamebus #2: the stop and the start say they are the backup's; #1: the
+  # backup's facts are keys, not only a sentence
+  assert_eq "backup backup" "$(ev_field machine.stopped reason) $(ev_field machine.started reason)" "why it stopped and started"
+  assert_eq "world stop clean backup" \
+    "$(ev_field backup.succeeded volume) $(ev_field backup.succeeded mode) $(ev_field backup.succeeded fsck) $(ev_field backup.succeeded reason)"
+  assert_eq "$(backups_json | json_get 0.file)" "$(ev_field backup.succeeded file)" "the event's file"
+  [[ $(ev_field backup.succeeded bytes) -gt 0 && -n $(ev_field backup.succeeded secs) ]] || fail "no bytes or secs in the backup event"
   wait_mc 60
   assert_eq $((boots + 1)) "$(mcq flk.boots)" "booted again"
   assert_eq "$boots" "$(backups_json | json_get 0.path | xargs -I{} /usr/sbin/debugfs -R 'cat /world/level.json' {} 2>/dev/null |
@@ -181,8 +189,11 @@ test_if_changed_asks_the_app_then_knows_a_parked_machine() {
   assert_eq "$was" "$(newest)" "no backup"
   assert_eq "" "$(cat "$APP_DIR/hooks.txt")" "the pre and post hooks didn't run"
   assert_eq "$pid" "$(flk machine list --json | json_get 0.pid)" "the machine wasn't touched"
+  assert_eq "world $was changed hook: nobody on" \
+    "$(ev_field backup.skipped volume) $(ev_field backup.skipped file) $(ev_field backup.skipped why)" "the skip's fields"
   sed -i '/changed = /d' "$APP_DIR/flk.toml"
   flk machine stop "$id" >/dev/null || fail "stop failed"
+  assert_eq stop "$(ev_field machine.stopped reason)" "a stop somebody asked for"
   sleep 1
   out=$(flk volumes backup --to "$BK" --if-changed 2>&1) || fail "--if-changed failed: $out"
   [[ $(newest) != "$was" ]] || fail "what the machine wrote before it stopped wasn't backed up: $out"

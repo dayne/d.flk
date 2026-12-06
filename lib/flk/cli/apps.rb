@@ -166,7 +166,7 @@ module Flk
                 "kernel" => Kernel.info }
         meta["releases"] << rel
         a.save_meta(meta)
-        roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre, restore: restore)
+        Events.because("rollback") { roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre, restore: restore) }
       end
     ensure
       copy_deploy_backups(a, version, pre) if version # after the lock: a copy can take a while

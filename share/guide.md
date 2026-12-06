@@ -316,6 +316,30 @@ several lines (rsync's, podman's) has them joined with " · ".
 
 {{EVENT_TYPES}}
 
+Some events carry their facts as keys of their own beside `detail`, for
+tools: read these, not the sentence, which may be reworded. A key is
+left out when it has no value; new keys may be added.
+
+- `machine.stopped`, `machine.started`, `machine.updated`,
+  `machine.rolled_back`, `machine.restarted`, `machine.paused`,
+  `machine.resumed`: `reason`, why flk did it. A stop with `reason`
+  `deploy` or `backup` is planned and its start follows; `stop` is one
+  somebody asked for. (`machine.exited` is a machine that went down by
+  itself.) New reasons may be added:
+
+{{EVENT_REASONS}}
+
+- `backup.succeeded`: `volume`, `file`, `mode` (`stop`, `live`, `pause`,
+  or `offline`: no machine was running), `fsck` (`clean`, `repaired`,
+  `errors`, `unchecked`), `verify` (the verify hook's result, when there
+  is one), `secs`, `bytes` (what the backup takes on disk), `reason`
+  (`backup`, or `before_deploy`).
+- `backup.failed`: `volume`, `step` (`space`, `hook`, `copy`, `verify`).
+- `backup.skipped`: `volume`, `file` (the backup that is still current),
+  `why`.
+- `backup.copied`: `volume`, `file`, `to`, `secs`. `backup.copy_failed`:
+  `volume`, `to`.
+
 A deploy that fails before it touches a machine (the build, or a check
 before the roll) is a `deploy.failed` whose `release` is the unchanged
 current one and whose `detail` starts with `build failed; machines

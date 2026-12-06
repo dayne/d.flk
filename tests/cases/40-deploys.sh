@@ -35,6 +35,9 @@ test_failing_check_rolls_the_machine_back() {
   assert_contains "$out" "is back on v1"
   assert_contains "$(tail -n 1 <<<"$out")" "Next: flk logs -i $(machine_id) --no-tail" "next step after a failed check"
   assert_eq 1 "$(release_of_machine)" "machine release after the failed deploy"
+  # gamebus #2: the roll's stop is the deploy's; going back is a rollback
+  assert_eq "deploy rollback" "$(ev_field machine.updated reason) $(ev_field machine.rolled_back reason)" "why"
+  assert_eq rollback "$(ev_field machine.stopped reason)" "the newest stop: taking the failed release down"
   assert_eq failed "$(release_field 2 status)" "v2 status"
   assert_eq 1 "$(current_release)" "current release"
   wait_mc 60

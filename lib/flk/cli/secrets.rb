@@ -47,8 +47,10 @@ module Flk
         return next_step("flk deploy", "flk machine restart ID")
       end
       a.machines.select(&:running?).each do |m|
-        VM.stop(m)
-        boot(m, "Machine #{m.id} [#{m.name}] restarted with new secrets")
+        Events.because("secrets") do
+          VM.stop(m)
+          boot(m, "Machine #{m.id} [#{m.name}] restarted with new secrets")
+        end
       end
     end
   end

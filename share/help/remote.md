@@ -60,6 +60,14 @@ At a terminal flk says where a command went (`flk: on nexus`, on stderr).
 Output, exit codes and `--json` are the peer's own. A command cut off here
 (Ctrl-C on `flk logs -f`, a closed connection) is stopped there too.
 
+**When the other host goes away.** flk's ssh asks the peer every 15
+seconds whether it is still there. If the host loses power or its
+network, a command that only reads (`flk -H PEER logs -f`, `events -f`)
+ends with an error within about a minute instead of sitting silent for
+hours: a caller that restarts its follower when it exits needs nothing
+more. And when flk itself is killed (TERM, HUP), it ends its ssh first,
+so no ssh is left holding the caller's pipe.
+
 Standard input reaches `secrets set KEY=-`, `secrets import` and `exec`.
 For other commands flk leaves it alone, so `flk` in a shell loop doesn't
 eat the loop's input.

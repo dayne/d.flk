@@ -46,13 +46,17 @@ module Flk
 
     def lifecycle_machines = (@app_name ? [app] : App.all).flat_map(&:machines)
 
+    # The reason for a stop-all or resume: flk's units run them at
+    # shutdown and boot (systemd sets INVOCATION_ID), people by hand.
+    def host_or(by_hand) = ENV["INVOCATION_ID"].to_s.empty? ? by_hand : "host"
+
     def cmd_resume(_args, _o)
       todo = lifecycle_machines.select { _1.desired_state == "started" && !_1.running? }
       VM.ensure_server
       return puts("Nothing to resume") if todo.empty?
       puts "==> Resuming #{todo.size} machine#{'s' if todo.size > 1}"
       failed = todo.reject do |m|
-        boot(m, "#{m.app.name}: #{m.id} [#{m.name}] resumed")
+        Events.because(host_or("resume")) { boot(m, "#{m.app.name}: #{m.id} [#{m.name}] resumed") }
         true
       rescue AlreadyRunning # a restart policy's revive got there first (at boot)
         puts "  #{Util.green('✔')} #{m.app.name}: #{m.id} [#{m.name}] already running"
@@ -73,7 +77,7 @@ module Flk
       puts "==> Stopping #{todo.size} machine#{'s' if todo.size > 1} (flk resume brings them back)"
       todo.map do |m|
         Thread.new do
-          VM.stop(m, keep_desired: true, sync_ports: false)
+          Events.because(host_or("stop-all")) { VM.stop(m, keep_desired: true, sync_ports: false) }
           puts "  #{m.app.name}: #{m.id} [#{m.name}] stopped"
         rescue StandardError => e
           warn "  #{m.app.name}: #{m.id} [#{m.name}]: #{e.message}"

@@ -301,6 +301,24 @@ test_a_follower_there_stops_when_flk_here_goes_away() {
   done
 }
 
+# m.gamebus BUGS.flk.md #3: flk's ssh asks whether the peer is still there,
+# and a flk that is killed takes its ssh with it (here: a stand-in that
+# says how it was called and who it is, then becomes the fake ssh).
+test_ssh_keeps_asking_and_dies_with_flk() {
+  local spy="$R/spy-ssh" pid ssh_pid
+  printf '#!/bin/sh\necho "$$ $*" >"%s/spy.log"\nexec "%s" "$@"\n' "$R" "$TESTS/lib/fake-ssh" >"$spy"; chmod +x "$spy"
+  (cd "$SRC" && unset FLK_HOST && FLK_SSH="$spy" FLK_HOME="$HERE_HOME" FLK_HOST_CONFIG="$R/here-host.toml" \
+     exec "$FLK_BIN" -H peer1 events --all -f --json) </dev/null >/dev/null 2>&1 &
+  pid=$!
+  wait_until 10 has_followers || fail "the follower never started on the peer"
+  assert_contains "$(cat "$R/spy.log")" "-o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+  ssh_pid=$(cut -d' ' -f1 "$R/spy.log")
+  kill -0 "$ssh_pid" 2>/dev/null || fail "the ssh stand-in isn't running (pid $ssh_pid)"
+  kill -s TERM "$pid"; wait "$pid" 2>/dev/null || true
+  wait_until 5 sh -c "! kill -0 $ssh_pid 2>/dev/null" || { kill "$ssh_pid" 2>/dev/null; fail "flk was killed and left its ssh running"; }
+  wait_until 10 no_followers || { kill $(peer_followers) 2>/dev/null; fail "the peer's flk was still following"; }
+}
+
 test_peers_as_a_table_and_bad_host_settings() {
   local out
   out=$(here peers) || fail "flk peers: $out"

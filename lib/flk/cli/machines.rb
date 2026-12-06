@@ -50,8 +50,10 @@ module Flk
     end
 
     def restart_machine(m)
-      VM.stop(m)
-      boot(m, "Machine #{m.id} [#{m.name}] restarted")
+      Events.because("restart") do
+        VM.stop(m)
+        boot(m, "Machine #{m.id} [#{m.name}] restarted")
+      end
     end
 
     # The root disk is a copy of the release image, sized for the image's
@@ -75,7 +77,7 @@ module Flk
       restart = m.running?
       if restart
         puts "  #{m.id} [#{m.name}] stopping"
-        VM.stop(m, keep_desired: true)
+        Events.because("extend") { VM.stop(m, keep_desired: true) }
       end
       begin
         Util.with_lock do
@@ -96,7 +98,7 @@ module Flk
       more = File.exist?(img) ? " by #{((want - File.size(img)) / 1024.0**2).ceil}" : ""
       puts "  Until the next deploy, which starts from the release image again. For this much room on every deploy,",
            "  raise [flk] rootfs_extra_mb#{more} in flk.toml; for data that should outlive deploys, use a volume."
-      return boot(m, "Machine #{m.id} [#{m.name}] started") if restart
+      return Events.because("extend") { boot(m, "Machine #{m.id} [#{m.name}] started") } if restart
       next_step("flk machine start #{m.id}")
     end
 
@@ -163,7 +165,7 @@ module Flk
       return if m.running? || m.desired_state != "started" || m.stopping?
       note["restart policy #{policy['policy']}: exit status #{status || 'none'}, restart #{count + 1} of #{policy['retries']}"]
       m.h["restarts"] = { "count" => count + 1, "last_at" => Util.now }
-      boot(m, "Machine #{m.id} [#{m.name}] restarted by its restart policy", revive: true)
+      Events.because("policy") { boot(m, "Machine #{m.id} [#{m.name}] restarted by its restart policy", revive: true) }
     rescue AlreadyRunning
       nil # flk resume (or a user) started it after the check above
     end
@@ -379,7 +381,7 @@ module Flk
 
     def destroy_machine(m, force: false)
       raise Error, "machine #{m.id} is running; stop it or pass --force" if m.running? && !force
-      VM.stop(m)
+      Events.because("destroy") { VM.stop(m) }
       SshMount.unmount_for(m.app.name, m.id).each { puts "  unmounted #{_1} (flk ssh mount)" }
       vols = m.app.volumes
       vols.each { _1["attached_machine"] = nil if _1["attached_machine"] == m.id }
