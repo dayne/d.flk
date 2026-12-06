@@ -393,7 +393,7 @@ works everywhere.
 - `FLK_TMUX_SOCKET`: name of flk's own tmux server (default `flk`)
 - `FLK_LOG_MAX_MB`: size at which a machine's `console.log` rotates to `console.log.1` (default 10); an app sets its own with `[flk] log_max_mb`
 - `FLK_HOST`: run commands on this flk host, as `-H` does; `local` keeps them here whatever flk.toml says
-- `FLK_SSH`: the ssh command used to reach another flk host (default `ssh`)
+- `FLK_SSH`: the ssh command used to reach another flk host (default `ssh`), split as a shell would, so it can carry options: `FLK_SSH="ssh -o ControlMaster=auto -o ControlPersist=120 -o ControlPath=$XDG_RUNTIME_DIR/flk-ssh/%C"` shares one connection between flk commands. Sending a directory (rsync) uses it too. flk adds its own options after yours (`BatchMode` without a terminal, `ConnectTimeout=8`, `ServerAliveInterval=15`, `ServerAliveCountMax=3`), then the destination
 - `FLK_REMOTE_FLK`: flk's path on the other host, when it isn't on its `PATH` or in `~/.local/bin`
 - `NO_COLOR`: plain output
 

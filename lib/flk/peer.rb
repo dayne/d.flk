@@ -8,7 +8,9 @@ module Flk
   #     nexus = "dayne@10.47.11.85"
   #
   # Everything sent to a peer is `flk ...` run there, plus rsync of an app's
-  # directory before a deploy. FLK_SSH replaces the ssh command (tests).
+  # directory before a deploy. FLK_SSH replaces the ssh command: part of
+  # the CLI (m.gamebus BUGS.flk.md #6 shares one connection with it), and
+  # how the tests stand in for ssh.
   module Peer
     NAME = /\A[A-Za-z0-9_][A-Za-z0-9_.@:-]{0,252}\z/ # never starts with "-": it goes on ssh's command line
     LOCAL = "local".freeze
@@ -32,6 +34,10 @@ module Flk
 
     def dest(name) = check_name!(peers[name] || name, "peer #{name}'s destination")
 
+    # The ssh command: FLK_SSH split as a shell would (so it can carry
+    # options), else ssh. Used for every command sent to a peer and as
+    # rsync's -e; flk's own options (BatchMode, ConnectTimeout, the
+    # keepalive) come after it, then the destination.
     def ssh = ENV["FLK_SSH"].to_s.empty? ? ["ssh"] : ENV["FLK_SSH"].shellsplit
 
     # What the peer's login shell is handed: one `sh -c` word whose text

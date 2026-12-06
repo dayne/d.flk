@@ -350,6 +350,20 @@ test_ssh_keeps_asking_and_dies_with_flk() {
   wait_until 10 no_followers || { kill $(peer_followers) 2>/dev/null; fail "the peer's flk was still following"; }
 }
 
+# m.gamebus BUGS.flk.md #6: FLK_SSH is the ssh command with its options,
+# for commands and for the directory rsync sends; flk's options follow.
+test_flk_ssh_carries_options() {
+  local spy="$R/spy2-ssh" log="$R/spy2.log" out
+  printf '#!/bin/sh\necho "$*" >>"%s"\nexec "%s" "$@"\n' "$log" "$TESTS/lib/fake-ssh" >"$spy"; chmod +x "$spy"
+  : >"$log"
+  out=$(FLK_SSH="$spy -o ControlMaster=auto -o 'ControlPath=$R/c m/%C'" here status --json 2>&1) || fail "status through FLK_SSH with options: $out"
+  assert_contains "$out" "\"$PEER_APP\""
+  assert_contains "$(cat "$log")" "-o ControlMaster=auto -o ControlPath=$R/c m/%C -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15" "ours first, then flk's"
+  : >"$log"
+  out=$(FLK_SSH="$spy -o ControlMaster=auto -o 'ControlPath=$R/c m/%C'" here build --json 2>&1) || true
+  assert_contains "$(grep rsync "$log" | head -1)" "-o ControlMaster=auto -o ControlPath=$R/c m/%C -o BatchMode=yes" "rsync goes through the same command"
+}
+
 test_peers_as_a_table_and_bad_host_settings() {
   local out
   out=$(here peers) || fail "flk peers: $out"
