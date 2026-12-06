@@ -44,6 +44,7 @@ module Flk
           .gsub("{{MAX_KILL_TIMEOUT}}", AppConfig::MAX_KILL_TIMEOUT.to_s)
           .gsub("{{SCHEMA}}", JSON_SCHEMA.to_s)
           .gsub("{{EVENT_TYPES}}", Events::TYPES.map { |k, v| "- `#{k}`: #{v}" }.join("\n"))
+          .gsub("{{EVENT_REASONS}}", Events::REASONS.map { |k, v| "- `#{k}`: #{v}" }.join("\n"))
     end
 
     def cmd_completion(args, _o)

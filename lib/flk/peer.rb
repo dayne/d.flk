@@ -69,10 +69,16 @@ module Flk
       lines.join("\n")
     end
 
+    # A host that loses power or its network tells nobody: without these a
+    # command that only reads (logs -f, events -f) would sit silent until
+    # TCP gives up, hours later. ssh asks every 15s and ends with 255 after
+    # three unanswered, so within a minute (m.gamebus BUGS.flk.md #3).
+    ALIVE = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"].freeze
+
     def ssh_argv(name, script, tty: false)
       batch = $stdin.tty? ? [] : ["-o", "BatchMode=yes"] # at a terminal, ssh may ask for a passphrase
       # LogLevel=error: no "Connection to X closed." after every command at a terminal
-      [*ssh, *batch, "-o", "ConnectTimeout=8", "-o", "LogLevel=error", (tty ? "-t" : "-T"), dest(name), remote_line(script)]
+      [*ssh, *batch, "-o", "ConnectTimeout=8", *ALIVE, "-o", "LogLevel=error", (tty ? "-t" : "-T"), dest(name), remote_line(script)]
     end
 
     # Run flk on the peer, its output and input passing straight through.
@@ -84,23 +90,34 @@ module Flk
     def run(name, argv, dir: nil, env: {}, stdin: false)
       tty = $stdin.tty? && $stdout.tty?
       if stdin || tty
-        system(*ssh_argv(name, script(argv, dir: dir, env: env), tty: tty))
-        return $?.exitstatus || 1
+        pid = spawn(*ssh_argv(name, script(argv, dir: dir, env: env), tty: tty))
+        return wait_ssh(pid)
       end
 
       r, w = IO.pipe
       pid = spawn(*ssh_argv(name, script(argv, dir: dir, env: env, watch: true)), in: r)
       r.close
       begin
-        Process.wait(pid)
-        $?.exitstatus || 1
-      rescue Interrupt
-        w.close
-        Process.wait(pid) rescue nil
-        raise
+        wait_ssh(pid) { w.close }
       ensure
         w.close unless w.closed?
       end
+    end
+
+    # The ssh's exit status. When flk is interrupted or killed (TERM, HUP)
+    # its ssh goes with it: left alone it would outlive flk and hold the
+    # caller's pipe open. The block runs first (closing the peer's stdin
+    # tells the flk there to stop).
+    def wait_ssh(pid)
+      Process.wait(pid)
+      $?.exitstatus || 1
+    rescue SignalException => e
+      yield if block_given?
+      unless e.is_a?(Interrupt) && $stdin.tty? # at a terminal ssh got the Ctrl-C itself
+        Process.kill("TERM", pid) rescue nil
+      end
+      Process.wait(pid) rescue nil
+      raise
     end
 
     # Run flk on the peer and return [stdout, stderr, status].

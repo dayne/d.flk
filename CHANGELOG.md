@@ -26,6 +26,22 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+- Events carry their facts as keys beside `detail` (`flk events
+  --json`), so tools needn't parse the sentence: `backup.succeeded` has
+  `volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`;
+  `backup.failed` has `volume` and `step`; `backup.skipped`,
+  `backup.copied` and `backup.copy_failed` have theirs (gamebus #1;
+  `flk help --all`, Events).
+- A stop says why: `machine.stopped` and the start-side events after it
+  (`machine.started`, `machine.updated`, `machine.rolled_back`,
+  `machine.restarted`, `machine.paused`, `machine.resumed`) have
+  `reason`: `stop`, `start`, `restart`, `deploy`, `rollback`, `backup`,
+  `stop-all`, `resume`, `host` (flk's units: shutdown, boot), `policy`,
+  `secrets`, `extend`, `destroy` (gamebus #2).
+- `-H PEER` commands notice a host that is gone: flk's ssh uses
+  `ServerAliveInterval=15` and `ServerAliveCountMax=3`, so `logs -f` and
+  `events -f` end with an error within about a minute. A flk that is
+  killed (TERM, HUP) ends its ssh child first (gamebus #3).
 - `flk volumes backup --if-changed`, for scheduled jobs: no backup is
   made when nothing is new since the newest good one. With no machine
   running that is decided from the volume's image; for a running

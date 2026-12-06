@@ -111,7 +111,7 @@ module Flk
           meta["config_path"] = File.expand_path(cfg.path)
           a.save_meta(meta)
           recorded = rolling = true
-          roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre)
+          Events.because("deploy") { roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre) }
         end
       rescue Error => e
         raise if rolling
@@ -328,7 +328,8 @@ module Flk
           copy_one(a, v, pre[:root], dest, t["file"], Backup.copy_keep(nil))
         rescue Error => e
           warn Util.yellow("  ⚠ #{e.message}; the backup itself is fine (again: flk volumes copy #{v['name']} --backup #{t['file']})")
-          Events.emit("backup.copy_failed", app: a.name, machine: t["machine"], detail: "#{v['name']}: #{e.message}")
+          Events.emit("backup.copy_failed", app: a.name, machine: t["machine"], detail: "#{v['name']}: #{e.message}",
+                                            fields: { "volume" => v["name"], "file" => t["file"], "to" => dest })
         end
       end
     rescue Error => e
@@ -444,7 +445,9 @@ module Flk
     # Back to the release and config a machine had before an update.
     # With volumes ({ volume_id => backup path }, from before_deploy), the
     # volumes go back too.
-    def rollback_machine(m, before, volumes: {})
+    def rollback_machine(m, before, volumes: {}) = Events.because("rollback") { rollback_machine!(m, before, volumes) }
+
+    def rollback_machine!(m, before, volumes)
       old = m.app.release(before["release"])
       unless old && File.exist?(old["path"].to_s)
         warn Util.yellow("  can't put #{m.id} back: v#{before['release']}'s image is gone")

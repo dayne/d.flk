@@ -13,7 +13,7 @@ module Flk
       "machine.started" => "a stopped machine booted (machine start, resume, after a backup)",
       "machine.updated" => "a machine booted on a new release or config (deploy, rollback)",
       "machine.restarted" => "the restart policy brought back a machine that exited",
-      "machine.stopped" => "flk stopped a machine (detail says why)",
+      "machine.stopped" => "flk stopped a machine (reason: stop, deploy, backup, rollback, stop-all, host, restart...)",
       "machine.exited" => "a machine stopped on its own (detail: the app's exit status)",
       "machine.gave_up" => "the restart policy stopped restarting a machine",
       "machine.rolled_back" => "a machine that failed its health checks went back to its previous release",
@@ -45,13 +45,17 @@ module Flk
 
     # log: a file with the whole story (a failed build's output).
     # kernel: the guest kernel a machine booted (boot events).
-    def emit(type, app: nil, machine: nil, release: nil, detail: nil, log: nil, kernel: nil)
+    # fields: the facts of the sentence in detail as keys of their own, for
+    # tools (a backup's volume, file, secs; why a machine stopped). detail
+    # is for people and may be reworded; the keys are the CLI's contract.
+    def emit(type, app: nil, machine: nil, release: nil, detail: nil, log: nil, kernel: nil, fields: nil)
       raise ArgumentError, "unknown event type #{type}" unless TYPES.key?(type)
       ev = { "at" => Time.now.utc.iso8601(3), "app" => app, "machine" => machine, "type" => type }
       ev["release"] = release if release
       ev["detail"] = one_line(detail) if detail
       ev["log"] = log if log
       ev["kernel"] = kernel if kernel
+      fields&.each { |k, v| ev[k.to_s] = v unless v.nil? || ev.key?(k.to_s) }
       FileUtils.mkdir_p(ROOT)
       rotate if (File.size?(path) || 0) > MAX_BYTES
       # one write of one short line with O_APPEND: whole lines, even from
@@ -69,8 +73,32 @@ module Flk
     # lines joined with " · ".
     def one_line(s) = s.to_s.lines.map(&:strip).reject(&:empty?).join(" · ")
 
+    # Why machines are being stopped and started right now, for the
+    # "reason" of their events: the command doing it says so once
+    # (Events.because("deploy") { ... }); the innermost one counts.
+    REASONS = {
+      "stop" => "flk machine stop: someone asked", "start" => "flk machine start",
+      "restart" => "flk machine restart", "deploy" => "a deploy's roll",
+      "rollback" => "going back to a release (by hand, or after failed health checks)",
+      "backup" => "a stop- or pause-mode backup", "stop-all" => "flk stop-all by hand", "resume" => "flk resume",
+      "host" => "flk's services on the host: shutdown, boot, or a restart of the units",
+      "policy" => "the restart policy", "secrets" => "flk secrets set", "extend" => "flk machine extend --restart",
+      "destroy" => "the machine is being deleted"
+    }.freeze
+    WITH_REASON = { "machine.stopped" => "stop", "machine.started" => "start", "machine.updated" => "deploy",
+                    "machine.rolled_back" => "rollback", "machine.restarted" => "policy",
+                    "machine.paused" => "backup", "machine.resumed" => "backup" }.freeze
+
+    def because(reason)
+      was, @reason = @reason, reason
+      yield
+    ensure
+      @reason = was
+    end
+
     def machine(type, m, detail = nil, kernel: nil)
-      emit(type, app: m.app.name, machine: m.id, release: m.release, detail: detail, kernel: kernel)
+      fields = WITH_REASON.key?(type) ? { "reason" => @reason || WITH_REASON[type] } : nil
+      emit(type, app: m.app.name, machine: m.id, release: m.release, detail: detail, kernel: kernel, fields: fields)
     end
 
     def rotate

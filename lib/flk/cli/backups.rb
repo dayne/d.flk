@@ -38,11 +38,25 @@ module Flk
       rescue Error => e
         warn Util.red("  ✘ #{v['name']}: #{e.message}")
         Events.emit(e.message.start_with?("copy to ") ? "backup.copy_failed" : "backup.failed",
-                    app: a.name, machine: v["attached_machine"], detail: "#{v['name']}: #{e.message}")
+                    app: a.name, machine: v["attached_machine"], detail: "#{v['name']}: #{e.message}",
+                    fields: { "volume" => v["name"], "step" => backup_step(e.message) })
         false
       end
       raise Error, "#{failed.size} of #{vols.size} volume backups failed (see above)" if failed.any?
       next_step("flk volumes backups#{" --to #{o[:to]}" if o[:to]}")
+    end
+
+    # Where a backup failed, for the event: space (no room for it), hook (a
+    # pre or post hook), verify (the copy was made and failed its check),
+    # copy_to (made, but not copied to backup_copy_to), copy (the rest).
+    def backup_step(msg)
+      case msg
+      when /\Acopy to / then "copy_to"
+      when /verify hook/ then "verify"
+      when /\A(pre|post) hook/ then "hook"
+      when /not enough space/ then "space"
+      else "copy"
+      end
     end
 
     SKIP_CODE = 10 # the [flk.backup] changed hook's "nothing new"
@@ -93,14 +107,16 @@ module Flk
         Backup.update_meta(b["path"], "checked_at" => Util.now, "checked_detail" => why[v["id"]])
         puts "==> #{a.name}/#{v['name']}: nothing new since #{b['file']} (#{why[v['id']]}); no backup made"
         Events.emit("backup.skipped", app: a.name, machine: v["attached_machine"],
-                                      detail: "#{v['name']}: nothing new since #{b['file']} (#{why[v['id']]})")
+                                      detail: "#{v['name']}: nothing new since #{b['file']} (#{why[v['id']]})",
+                                      fields: { "volume" => v["name"], "file" => b["file"], "why" => why[v["id"]] })
         if dest && Array(b["copies"]).none? { _1["ok"] && !_1["pruned_at"] && _1["to"] == dest }
           copy_one(a, v, root, dest, b["file"], Backup.copy_keep(nil))
         end
         true
       rescue Error => e
         warn Util.red("  ✘ #{v['name']}: #{e.message}")
-        Events.emit("backup.copy_failed", app: a.name, machine: v["attached_machine"], detail: "#{v['name']}: #{e.message}")
+        Events.emit("backup.copy_failed", app: a.name, machine: v["attached_machine"], detail: "#{v['name']}: #{e.message}",
+                                          fields: { "volume" => v["name"], "to" => dest })
         false
       end
       raise Error, "#{failed.size} of #{vols.size} copies failed (see above)" if failed.any?
@@ -142,10 +158,12 @@ module Flk
       what = { "stop" => "machine down", "pause" => "machine paused", "live" => "copied live" }[mode]
       puts "  #{Util.green('✔')} #{File.basename(dst)} in #{took.round(1)}s" \
            "#{" (#{what} #{window.round(1)}s)" if what}, fsck: #{state}#{' (journal replayed)' if replayed}"
+      verified = nil
       if plan["verify"] && check && state != "errors"
         res = Backup.verify(Backup.list(root, a.name, v).find { _1["path"] == dst }, hook: plan["verify"], hook_dir: hook_dir,
                             env: { "FLK_APP" => a.name, "FLK_VOLUME" => v["name"],
                                    "FLK_BACKUP_REASON" => extra["reason"] || "backup" })
+        verified = res["verify"]
         puts "  #{res['verify'] == 'clean' ? Util.green('✔') : Util.red('✘')} verify hook: #{res['verify']}"
         if res["verify"] != "clean" && soft_verify
           puts Util.yellow("  ⚠ the verify hook failed (#{res['verify_detail']}), but this machine's release never passed " \
@@ -166,7 +184,10 @@ module Flk
       pruned = Backup.prune(root, a.name, v, keep)
       puts "  pruned #{pruned.size} old backup#{'s' if pruned.size > 1} (keeping #{keep})" if pruned.any?
       Events.emit("backup.succeeded", app: a.name, machine: m&.id, release: m&.release,
-                                      detail: "#{v['name']}: #{File.basename(dst)}, mode #{mode}, fsck #{state}, #{took.round(1)}s")
+                                      detail: "#{v['name']}: #{File.basename(dst)}, mode #{mode}, fsck #{state}, #{took.round(1)}s",
+                                      fields: { "volume" => v["name"], "file" => File.basename(dst), "mode" => mode, "fsck" => state,
+                                                "verify" => verified, "secs" => took.round(1), "bytes" => Backup.used_bytes(dst),
+                                                "reason" => extra["reason"] || "backup" })
       dst
     end
 
@@ -186,12 +207,12 @@ module Flk
         when "stop"
           File.write(m.path("backup"), Process.pid.to_s)
           begin
-            VM.stop(m, keep_desired: true, sync_ports: false)
+            Events.because("backup") { VM.stop(m, keep_desired: true, sync_ports: false) }
             Backup.copy(src, dst, idle: false) # the machine is down: be quick
           ensure
             FileUtils.rm_f(m.path("backup"))
             window = Time.now - t
-            boot(m, "Machine #{m.id} [#{m.name}] started again after the backup")
+            Events.because("backup") { boot(m, "Machine #{m.id} [#{m.name}] started again after the backup") }
           end
         when "pause"
           VM.pause(m)
@@ -254,7 +275,7 @@ module Flk
         true
       rescue Error => e
         warn Util.red("  ✘ #{v['name']}: #{e.message}")
-        Events.emit("backup.copy_failed", app: a.name, detail: "#{v['name']}: #{e.message}")
+        Events.emit("backup.copy_failed", app: a.name, detail: "#{v['name']}: #{e.message}", fields: { "volume" => v["name"], "to" => dest })
         false
       end
       raise Error, "#{failed.size} of #{vols.size} copies failed (see above)" if failed.any?
@@ -266,7 +287,8 @@ module Flk
       print "==> copy #{v['name']}/#{b['file']} to #{dest} "
       e = Backup.send_copy(b, dest, a.name, v["name"], keep: keep)
       raise Error, "copy to #{dest} failed: #{e['error']}" unless e["ok"]
-      Events.emit("backup.copied", app: a.name, detail: "#{v['name']}: #{b['file']} to #{dest}#{' (already there)' if e['already']}")
+      Events.emit("backup.copied", app: a.name, detail: "#{v['name']}: #{b['file']} to #{dest}#{' (already there)' if e['already']}",
+                                   fields: { "volume" => v["name"], "file" => b["file"], "to" => dest, "secs" => e["seconds"] })
       puts "#{Util.green('✔')} #{e['already'] ? 'already there' : "#{e['seconds']}s"}" \
            "#{"; pruned #{e['pruned'].size} old cop#{e['pruned'].size == 1 ? 'y' : 'ies'} there (keeping #{keep})" if e['pruned'].any?}"
     rescue Error
