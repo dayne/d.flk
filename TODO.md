@@ -106,7 +106,7 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
-- [ ] **Host keys with types (branch `lazyflk-requests`, 2026-12-05;
+- [ ] **Host keys with types (on main 5e9745d, 2026-12-05;
   asked by lazyflk).** Additive, to tell lazyflk: `flk help --all
   --json` has `host_keys`: `[{ name, type (string, number, list,
   table), settable, min?, max? }]`, so its host settings form needn't
