@@ -18,7 +18,7 @@ module Flk
 
     # [section, name, type, default, doc]; :flk as a sixth element marks
     # a key fly.toml doesn't have. Types: string, integer, boolean, table,
-    # list, duration (30, "30s" or "2m"), command (a string for sh -c, or
+    # list, duration (30, "30s", "5m", "1h" or "1h30m"), command (a string for sh -c, or
     # a list), regex.
     READ = [
       ["", "app", "string", nil, "The app's name: lowercase letters, digits, dashes. Required."],
@@ -26,7 +26,7 @@ module Flk
       ["", "build", "table", nil, "How the image is made: [build]."],
       ["", "env", "table", nil, "Environment variables for the app: [env]."],
       ["", "experimental", "table", nil, "cmd and entrypoint overrides: [experimental]."],
-      ["", "deploy", "table", nil, "[deploy] preflight."],
+      ["", "deploy", "table", nil, "[deploy] preflight, before_roll, local_before and local_after."],
       ["", "vm", "table", nil, "CPUs and memory of each machine: [[vm]] (the first one is used)."],
       ["", "mounts", "table", nil, "Volumes and where they mount: [[mounts]]."],
       ["", "services", "table", nil, "Ports the app listens on and host ports forwarded to them: [[services]]."],
@@ -47,6 +47,15 @@ module Flk
       ["deploy", "preflight", "string", nil,
        "A host command a deploy runs first, in the config's directory, with FLK_APP and FLK_RELEASE; non-zero stops the " \
        "deploy before any backup or build.", :flk],
+      ["deploy", "before_roll", "string", nil,
+       "A host command a deploy runs once the image is built, just before it touches the first machine, with FLK_APP, " \
+       "FLK_RELEASE and FLK_IMAGE; non-zero stops the deploy with machines unchanged.", :flk],
+      ["deploy", "local_before", "string", nil,
+       "A command run where `flk deploy` was typed (not on the app's host, if that is another), before anything else; " \
+       "non-zero stops the deploy with nothing sent, built or changed.", :flk],
+      ["deploy", "local_after", "string", nil,
+       "A command run where `flk deploy` was typed once the deploy is over, however it ended (also Ctrl-C), with " \
+       "FLK_DEPLOY_RESULT = succeeded or failed.", :flk],
 
       ["vm", "cpus", "integer", 1, "Virtual CPUs."],
       ["vm", "memory", "string", nil, "Memory, as \"1gb\" or \"512mb\" (a bare number is MB)."],
@@ -88,6 +97,7 @@ module Flk
       ["check", "send_hex", "string", nil, "udp: the datagram to send, as hex digits.", :flk],
       ["check", "expect", "regex", nil, "udp: the reply's bytes must match (default: any reply).", :flk],
 
+      ["flk", "host", "string", nil, "The flk host this app runs on, by name (host.toml [peers] there maps a name to an ssh destination). Run from another host, every flk command about the app is sent there, and deploy sends this directory first. Unset: the app runs where flk is run.", :flk],
       ["flk", "http_port", "integer", nil, "A host port forwarded to [http_service] internal_port.", :flk],
       ["flk", "bind", "list", nil, "Forward this app's host ports only on these host addresses (one, a list, or \"all\").", :flk],
       ["flk", "rootfs_extra_mb", "integer", 512, "Free space on / beyond the image's files, in MB; applies at the next deploy.", :flk],
@@ -103,7 +113,10 @@ module Flk
       ["flk.backup", "post", "list", nil, "Hooks after the copy; they run even if the backup failed.", :flk],
       ["flk.backup", "settle", "integer", 5, "Seconds between the pre hooks and the copy.", :flk],
       ["flk.backup", "keep", "integer", nil, "Backups kept per volume (default: the host's backup_keep, else 7).", :flk],
+      ["flk.backup", "keep_daily", "integer", nil, "Beside keep: the newest good backup of each of this many days that have one (default: the host's backup_keep_daily, else 0).", :flk],
+      ["flk.backup", "keep_weekly", "integer", nil, "Beside keep: the newest good backup of each of this many weeks that have one (default: the host's backup_keep_weekly, else 0).", :flk],
       ["flk.backup", "verify", "string", nil, "A host command that checks a backup (FLK_BACKUP is the image); exit 0 means good.", :flk],
+      ["flk.backup", "changed", "string", nil, "A host command asked by `volumes backup --if-changed`: exit 10 means nothing is new (skip), anything else backs up.", :flk],
       ["flk.backup", "before_deploy", "boolean", false, "Back up each machine's volumes while it's stopped for a deploy or rollback.", :flk]
     ].freeze
 

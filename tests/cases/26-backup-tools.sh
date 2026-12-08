@@ -132,6 +132,19 @@ test_backup_copies_to_another_disk() {
   [[ $(backups_json | json_get 2.copies.0.pruned_at) != null ]] || fail "a stale copy entry wasn't put right"
 }
 
+test_no_copy_skips_the_copy_this_time() {
+  host_conf "backup_copy_to = \"$OFF\"" "backup_copy_keep = 2"
+  local out before; before=$(ls "$OFF/$APP/data")
+  sleep 1
+  out=$(flk volumes backup data --no-copy) || fail "backup --no-copy failed: $out"
+  [[ $out != *"copy data/"* ]] || fail "--no-copy copied: $out"
+  assert_eq "" "$(copy_field 0 "$OFF" ok)" "no copy recorded for the new backup"
+  assert_eq "$before" "$(ls "$OFF/$APP/data")" "the destination is as it was"
+  # flk volumes copy sends it later
+  flk volumes copy data >/dev/null || fail "copy failed"
+  assert_eq true "$(copy_field 0 "$OFF" ok)" "copied afterwards"
+}
+
 test_copies_over_ssh() {
   fake_ssh
   local remote="$WORK/remote-26-$RUN_ID" out
@@ -258,4 +271,206 @@ test_move_a_volume_and_back() {
   rm -f "$new"
   assert_eq "" "$(flk volumes list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["name"] == "data" }["external"]')" "internal again"
   assert_eq v1 "$(/usr/sbin/debugfs -R 'cat /data.txt' "$(vol_path data)" 2>/dev/null)" "data after moving back"
+}
+
+# restore --from-app: a backup of this app becomes the volume of another,
+# with flk commands only and no file outside flk's state
+# (../spaceengineers.flk BUGS.flk.md #2). The trial app's own volume, so
+# apps destroy removes it.
+test_restore_into_another_app() {
+  local src="$APP" src_dir="$APP_DIR" before out p trial
+  before=$(stat -c %Y "$(vol_path data)")
+  stage_app hello trial; trial="$APP"
+  toml_append '' '[[mounts]]' '  source = "data"' '  destination = "/data"'
+  flk launch --no-deploy >/dev/null
+  out=$(flk volumes restore data --from-app "$src") || fail "restore --from-app failed: $out"
+  assert_contains "$out" "$src and its data weren't touched"
+  assert_contains "$out" "data is a [[mounts]] source"
+  assert_contains "$(tail -n 1 <<<"$out")" "Next: flk deploy"
+  p=$(vol_path data)
+  [[ $p == "$FLK_HOME/apps/$trial/volumes/"* ]] || fail "the new volume isn't in the trial app's state: $p"
+  assert_eq v1 "$(/usr/sbin/debugfs -R 'cat /data.txt' "$p" 2>/dev/null)" "the trial app's volume has the data"
+  assert_contains "$(flk volumes list --json)" "\"restored_from_app\": \"$src\""
+  out=$(flk volumes restore data latest --from-app "$src" --as second) || fail "restore --from-app --as failed: $out"
+  flk volumes list --json | grep -q '"name": "second"' || fail "no volume 'second'"
+  # what it refuses
+  out=$(flk volumes restore data --from-app "$trial" 2>&1) && fail "accepted --from-app naming this app"
+  assert_contains "$out" "is this app"
+  out=$(flk volumes restore data --from-app "flkt-no-such-app-$RUN_ID" 2>&1) && fail "restored from an app with no backups"
+  assert_contains "$out" "no backups of flkt-no-such-app-$RUN_ID/data"
+  out=$(flk volumes restore nosuch --from-app "$src" 2>&1) && fail "restored a volume the app never had"
+  assert_contains "$out" "no backups of $src/nosuch"
+  flk apps destroy "$trial" --yes >/dev/null || fail "apps destroy of the trial app failed"
+  [[ ! -e $p ]] || fail "apps destroy left the restored volume's file: $p"
+  APP="$src" APP_DIR="$src_dir"
+  assert_eq "$before" "$(stat -c %Y "$(vol_path data)")" "the source app's volume is untouched"
+  [[ -n $(backups_json | json_get 0.file) ]] || fail "the source app's backups are gone"
+}
+
+# The app the backup came from may be gone: its backups remain.
+test_restore_from_an_app_that_is_gone() {
+  local keep="$APP" keep_dir="$APP_DIR" gone out
+  stage_app hello gone; gone="$APP"
+  flk launch --no-deploy >/dev/null
+  flk volumes create old --size 1 --from-dir "$WORK/seed-$RUN_ID" >/dev/null
+  flk volumes backup old >/dev/null || fail "backup in the app to destroy failed"
+  flk apps destroy "$gone" --yes >/dev/null
+  APP="$keep" APP_DIR="$keep_dir"
+  out=$(flk volumes restore old --from-app "$gone" --as from_gone) || fail "restore from a destroyed app failed: $out"
+  assert_eq v1 "$(/usr/sbin/debugfs -R 'cat /data.txt' "$(vol_path from_gone)" 2>/dev/null)"
+  flk volumes destroy from_gone >/dev/null
+  rm -rf "${BK:?}/$gone"
+}
+
+# A scheduled job's backup: none is made when nothing is new (gamebus #4,
+# minecraft #11, valheim #7). With no machine running, "new" is a write to
+# the volume's image; otherwise the app's own test says ([flk.backup]
+# changed, exit 10 = nothing new).
+set_changed() { sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"; [[ -z $1 ]] || toml_append '[flk.backup]' "  changed = '$1'"; }
+newest_file() { flk volumes backups data --json | json_get 0.file; }
+meta_set() { # RUBY: change the newest backup's record (m)
+  ruby -rjson -rtime -e 'f = ARGV[0]; m = JSON.parse(File.read(f)); eval(ARGV[1]); File.write(f, JSON.generate(m))' \
+    "$(flk volumes backups data --json | json_get 0.path | sed 's/\.ext4$/.json/')" "$1"
+}
+
+test_if_changed_skips_when_nothing_is_new() {
+  host_conf; set_changed ''
+  local out was
+  sleep 1; flk volumes backup data >/dev/null || fail "backup failed"
+  was=$(newest_file)
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was (no machine running, and the volume wasn't written since); no backup made"
+  assert_eq "$was" "$(newest_file)" "no new backup"
+  [[ $(flk volumes backups data --json | json_get 0.checked_at) != null ]] || fail "no checked_at on the backup"
+  assert_contains "$(flk volumes backups data)" "(current "
+  assert_contains "$(flk events | grep backup.skipped | tail -1)" "data: nothing new since $was"
+  # the volume was written: without a test of the app's own, back up
+  sleep 1; touch "$(vol_path data)"
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  [[ $(newest_file) != "$was" ]] || fail "a written volume wasn't backed up: $out"
+  # the app's test: exit 10 skips, and its last line is the reason
+  was=$(newest_file); sleep 1; touch "$(vol_path data)"
+  set_changed 'test "$FLK_VOLUMES" = data && test "$FLK_NEWEST_BACKUP_EPOCH" -gt 0 && echo nobody played && exit 10'
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was (changed hook: nobody played)"
+  assert_eq "$was" "$(newest_file)" "no new backup when the hook says nothing is new"
+  # any other exit backs up: yes (0), and a broken test (3)
+  set_changed 'echo broken; exit 3'; sleep 1
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "exit 3: backing up (only exit 10 skips)"
+  [[ $(newest_file) != "$was" ]] || fail "a failing hook skipped the backup"
+  # a backup by hand never asks
+  was=$(newest_file); sleep 1
+  set_changed 'exit 10'
+  flk volumes backup data >/dev/null || fail "backup failed"
+  [[ $(newest_file) != "$was" ]] || fail "a backup by hand was skipped"
+  # a newest backup that failed its check doesn't count: the one before does
+  meta_set 'm["verify"] = "hook_failed"'
+  set_changed ''
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "nothing new since $was " "counted from the newest good backup"
+}
+
+# The host's age checks count from the last "still current", so a quiet
+# week doesn't warn, and a job that died does. A skip also makes a copy
+# that is missing.
+test_age_checks_count_from_the_last_look() {
+  mkdir -p "$OFF"
+  host_conf "backup_copy_to = \"$OFF\"" "backup_warn_days = 2" "backup_copy_warn_days = 2"
+  set_changed ''
+  local out
+  status_of() { "$FLK_BIN" doctor --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["checks"].find { _1["id"] == ARGV[0] }&.dig("status").to_s' "$1"; }
+  sleep 1; flk volumes backup data --no-copy >/dev/null || fail "backup failed"
+  assert_eq warn "$(status_of backup_copies)" "never copied"
+  out=$(flk volumes backup data --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "no backup made"
+  assert_contains "$out" "copy data/" "the missing copy is made by the run that skips"
+  assert_eq pass "$(status_of backup_copies)"
+  # five quiet days later (every backup is that old): the job looked today
+  ruby -rjson -rtime -e 't = (Time.now - 5 * 86_400).utc.iso8601
+    ARGV.each { |f| m = JSON.parse(File.read(f)); m["created_at"] = t; m.delete("checked_at"); Array(m["copies"]).each { _1["at"] = t }; File.write(f, JSON.generate(m)) }' \
+    "$BK/$APP/data"/*.json
+  assert_eq warn "$(status_of backup_age)" "five days old, and nobody looked"
+  meta_set 'm["checked_at"] = Time.now.utc.iso8601'
+  assert_eq pass "$(status_of backup_age)" "checked today"
+  assert_eq pass "$(status_of backup_copies)" "checked today"
+  # the job died five days ago
+  meta_set 'm["checked_at"] = (Time.now - 5 * 86_400).utc.iso8601'
+  assert_eq warn "$(status_of backup_age)" "nobody looked for five days"
+  assert_eq warn "$(status_of backup_copies)" "nobody looked for five days"
+  set_changed 'exit 10'
+  flk volumes backup data --if-changed >/dev/null || fail "--if-changed failed"
+  assert_eq pass "$(status_of backup_age)" "the job runs again"
+  assert_eq pass "$(status_of backup_copies)" "the job runs again"
+  set_changed ''; host_conf
+}
+
+# Tiers beside keep: the newest of each day and week that has a backup.
+# Made-up old files (a backup is known by its name); days in UTC here.
+old_backups() { # DIR STAMP...
+  local d=$1 s; shift; mkdir -p "$d"
+  for s; do : >"$d/tier-${s}Z.ext4"; done
+}
+stamps() { ls "$1" | sed -n 's/^tier-\(2025[0-9T]*\)Z\.ext4$/\1/p' | paste -sd' '; }
+
+test_keep_daily_and_weekly() {
+  flk volumes create tier --size 1 >/dev/null || fail "volume create"
+  local d="$BK/$APP/tier" out
+  # Mon 3 Mar (two), Tue 4, Wed 5 (two); the week after: Wed 12 (two), Thu 13
+  old_backups "$d" 20250303T010000 20250303T230000 20250304T100000 20250305T080000 20250305T120000 \
+    20250312T090000 20250312T093000 20250313T090000
+  echo '{"check":"errors"}' >"$d/tier-20250305T120000Z.json" # never the one a week keeps
+  out=$(TZ=UTC flk volumes backup tier --keep 2 --keep-daily 3 --keep-weekly 3 2>&1) || fail "backup failed: $out"
+  assert_contains "$out" "pruned 5 old backups (keeping the last 2, one a day for 3 days, one a week for 3 weeks)"
+  # last 2: the new one, 13th. days: today, 13th, 12th's newest. weeks: this one, the 13th's, the 5th's good one
+  assert_eq "20250305T080000 20250312T093000 20250313T090000" "$(stamps "$d")" "what stayed"
+  [[ ! -e $d/tier-20250305T120000Z.json ]] || fail "a pruned backup's record stayed"
+
+  toml_append '[flk.backup]' '  keep = 2' '  keep_daily = 3' '  keep_weekly = 3'
+  out=$(TZ=UTC flk volumes backups tier --json) || fail "backups --json"
+  assert_eq "last,daily,weekly|last,daily,weekly|daily|weekly" \
+    "$(ruby -rjson -e 'puts JSON.parse($stdin.read).map { _1["kept_as"].join(",") }.join("|")' <<<"$out")" "kept_as, newest first"
+  assert_contains "$(TZ=UTC flk volumes backups tier)" "KEPT AS"
+  # with flk.toml's numbers and no options: nothing more goes, and a
+  # second backup today takes the first one's place in the tiers
+  sleep 1
+  out=$(TZ=UTC flk volumes backup tier 2>&1) || fail "second backup: $out"
+  assert_eq "20250305T080000 20250312T093000 20250313T090000" "$(stamps "$d")" "the old ones after a second backup today"
+  assert_eq 5 "$(ls "$d" | grep -c '\.ext4$')" "today's two (the last 2) and the three old ones"
+  sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"
+  [[ $(flk volumes backups tier) != *"KEPT AS"* ]] || fail "KEPT AS shown without tiers"
+
+  # a day is the host's day: 07:00Z on the 12th is still the 11th in Anchorage
+  assert_eq "a b" "$(TZ=America/Anchorage ruby -I "$FLK_SRC/lib" -r flk -e '
+    k = Flk::Backup.policy(1, 2, 0)
+    n = { "a" => "tier-20250312T200000Z.ext4", "b" => "tier-20250312T070000Z.ext4", "c" => "tier-20250312T060000Z.ext4" }
+    puts n.select { |_, f| Flk::Backup.kept(n.values, k).key?(f) }.keys.join(" ")')" "days by local time"
+  flk volumes destroy tier >/dev/null
+}
+
+test_copies_follow_the_host_tiers() {
+  flk volumes create tier --size 1 >/dev/null || fail "volume create"
+  local off="$WORK/off-tier-$RUN_ID" out
+  old_backups "$off/$APP/tier" 20250312T090000 20250312T093000 20250313T090000
+  host_conf "backup_copy_to = \"$off\"" "backup_copy_keep = 1" "backup_copy_keep_daily = 2"
+  out=$(TZ=UTC flk volumes backup tier 2>&1) || fail "backup failed: $out"
+  assert_contains "$out" "pruned 2 old copies there (keeping the last 1, one a day for 2 days)"
+  assert_eq "20250313T090000" "$(stamps "$off/$APP/tier")" "the old copy that stayed"
+  assert_eq 2 "$(ls "$off/$APP/tier" | grep -c '\.ext4$')" "copies there"
+  host_conf
+  rm -rf "$off"; flk volumes destroy tier >/dev/null
+}
+
+test_tier_numbers_are_checked() {
+  local out
+  out=$(flk volumes backup data --keep-daily -1 2>&1) && fail "took --keep-daily -1"
+  assert_contains "$out" "can't be less than 0"
+  out=$(flk volumes backup data --keep 0 2>&1) && fail "took --keep 0"
+  assert_contains "$out" "keep must be at least 1"
+  out=$(flk config set backup_keep_weekly=-2 2>&1) && fail "config set took -2"
+  assert_contains "$out" "from 0 to 3650"
+  toml_append '[flk.backup]' '  keep_daily = "many"'
+  out=$(flk volumes backup data 2>&1) && { sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"; fail "took keep_daily = \"many\""; }
+  sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"
+  assert_contains "$out" "keep_daily and keep_weekly must be numbers"
 }

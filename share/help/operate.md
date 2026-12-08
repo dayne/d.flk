@@ -42,7 +42,7 @@ whether the app still answers, give its checks an `interval`:
 result per machine; `flk status` shows them with how long each has been
 passing or failing (`checks` in `status --json`), and `flk context` lists
 a failing one under Next steps. With the boot units installed
-(`sudo {{SRC}}/setup-host.sh --install-service`), `flk-check.timer` runs
+(`sudo {{SRC}}/setup-host.sh`), `flk-check.timer` runs
 the checks that have an interval, once a minute at most; a failing check
 is tried every minute until it passes. `flk events` gets `check.failed`
 when a check that passed stops passing and `check.recovered` when it's
@@ -64,7 +64,9 @@ failing. Two of them have a host setting (`flk config set`):
 `disk_warn_percent` (90: warn when a disk is that full) and
 `backup_warn_days` (unset: when set, warn when a volume that is being
 backed up has no backup that recent, which is how a backup job that
-silently stopped shows).
+silently stopped shows). A job that runs `flk volumes backup
+--if-changed` and finds nothing new keeps the check quiet without
+copying: the age counts from its last look.
 
 Checks only report: flk never restarts a machine over one. A check that
 hasn't passed yet within its `grace_period` after a boot is "starting",
@@ -161,7 +163,7 @@ images of destroyed apps. Volumes on other disks (`--path`):
 put the disk in `/etc/fstab` (without `nofail`) and reboots mount it before
 machines start, and stop machines before unmounting it. `flk doctor` warns
 if a disk isn't covered, e.g. a `nofail` or network mount: then re-run
-`sudo {{SRC}}/setup-host.sh --install-service` once.
+`sudo {{SRC}}/setup-host.sh` once.
 
 **Backups.** Set where they go once, in `~/.config/flk/host.toml`:
 
@@ -173,7 +175,7 @@ checks the values; `flk config show --host` prints the file.)
 
 Then `flk volumes backup` copies all of the app's volumes there (sparse:
 only used space), checks each copy with e2fsck, and deletes the oldest past
-`keep`. By default the machine is stopped for the copy and started again
+`keep` (one a day or a week can stay longer: "A longer history" below). By default the machine is stopped for the copy and started again
 (seconds to minutes of downtime, by size); `[flk.backup]` in flk.toml can
 copy while it runs instead, with hooks that make the app save and pause
 writing (`flk help --all`, Config). `flk volumes backups` lists them;
@@ -182,7 +184,9 @@ keeps the replaced image beside it. To test a backup without stopping
 anything: `flk volumes verify NAME` (e2fsck read-only, plus the
 `[flk.backup] verify` hook if set), or `flk volumes restore NAME --as
 NEWNAME`, which copies it into a new volume and leaves everything else as
-it is.
+it is. For a full drill, restore it into a trial app and boot that: `flk
+-a TRIAL volumes restore NAME --from-app APP` makes APP's backup a volume
+of TRIAL (APP isn't touched; `flk apps destroy TRIAL` removes it again).
 
 **Copies off this disk.** A backup on the same disk as the volume doesn't
 survive that disk. Add `backup_copy_to = "/mnt/usb/flk"` (another disk) or
@@ -265,6 +269,45 @@ On a schedule, with a systemd user timer (no root;
     WantedBy=timers.target
 
     systemctl --user daemon-reload && systemctl --user enable --now flk-backup-APP.timer
+
+**Quiet days.** A backup every night of a world nobody touched pushes
+older, different backups out of `keep`. Have the job run
+`flk -a APP volumes backup --if-changed` instead: it makes no backup when
+nothing is new since the newest good one, and says so (`backup.skipped`
+in `flk events`). What "new" means:
+- no machine is running on the volume (a parked game): its image was
+  written since that backup. Nothing to set up.
+- a machine is running: flk can't tell, so it asks the app. In flk.toml,
+  `[flk.backup] changed = "bin/anyone-played"`: exit 10 for "nothing
+  new", anything else backs up (`flk help --all`, Config). Without the
+  hook a running machine is always backed up.
+A skip marks the newest backup as still current, and `flk doctor`'s
+backup-age warnings count from that, so they stay quiet through a quiet
+month and still show a job that died. If that backup's copy to
+`backup_copy_to` is missing, the skipping run makes it.
+
+**A longer history.** `keep` counts backups, not days: three deploys
+with `before_deploy` backups in one afternoon push three nights out of
+it. To hold on to older days with few files, add tiers beside it, in
+flk.toml for one app or in host.toml for all:
+
+    [flk.backup]                  # host.toml: backup_keep = 3,
+      keep = 3                    #   backup_keep_daily = 7,
+      keep_daily = 7              #   backup_keep_weekly = 4
+      keep_weekly = 4
+
+That keeps the newest 3 whatever they are, the newest backup of each of
+the last 7 days that have one, and the newest of each of the last 4
+weeks that have one: at most 12 files (the newest is in all three). A
+day or a week without a backup (a quiet one, with `--if-changed`) uses
+no slot, so the history reaches further back, not less far. Days are
+this host's days and weeks start on Monday. A backup whose check or
+verify failed is never the one a day or week keeps. `flk volumes
+backups` then says what each is kept as. The copies at `backup_copy_to`
+follow the host's numbers (`backup_copy_keep_daily`,
+`backup_copy_keep_weekly`, else the `backup_keep_*` ones), not the
+app's. There are no monthly or yearly tiers: copy a backup you want for
+good somewhere flk doesn't prune.
 
 Machines deployed before flk had `live` backups write their cache out
 lazily (up to 35s): redeploy them, or use `settle = 35` until then.

@@ -3,9 +3,12 @@
 What's safe to do on the host, and what stops machines.
 
 **flk's services.** Three systemd units and a timer, from
-`sudo {{SRC}}/setup-host.sh --install-service`:
-- `flk-net.service`: the bridge, the tap pool and the nft rules. Its stop
-  removes them (`setup-host.sh --down`) from under running machines:
+`sudo {{SRC}}/setup-host.sh` (without sudo yourself: an admin runs it
+with `--user YOU`; `flk doctor` prints the whole command):
+- `flk-net.service`: the bridge, the tap pool and the nft rules, by running
+  `/usr/local/libexec/flk-net` (a root-owned copy `setup-host.sh` installs,
+  never a file in the checkout). Its stop
+  removes them (`flk-net down`) from under running machines:
   `flk stop-all` before restarting it, `flk resume` after.
 - `flk-tmux.service`: flk's tmux server; every machine runs in it.
   Stopping it stops every machine gracefully; restarting it (needrestart
@@ -21,7 +24,7 @@ What's safe to do on the host, and what stops machines.
   It never touches a machine: checks only report (`flk help operate`).
 
 `flk doctor` checks they're installed and current; after updating flk,
-re-run `--install-service` when it says so (it doesn't stop machines).
+re-run `setup-host.sh` when it says so (it doesn't stop machines).
 
 **Upgrades.** `apt upgrade` is safe; expect a short stop of every machine
 if needrestart restarts `flk-tmux.service`. To avoid even that, tell
@@ -49,7 +52,8 @@ backup (for the copy only).
   rollback until the next deploy) and every base image (the next build
   downloads them again). To prune the rest of the store:
   `podman image prune -a --filter label!=flk.app`.
-- Backups: `backup_dir`, `backup_keep` and `backup_copy_to` in
+- Backups: `backup_dir`, `backup_keep` (with `backup_keep_daily`,
+  `backup_keep_weekly`) and `backup_copy_to` in
   `~/.config/flk/host.toml` (`flk config set`); `flk apps prune --backups`
   removes those of destroyed apps.
 

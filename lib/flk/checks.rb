@@ -104,7 +104,7 @@ module Flk
       unless timer_installed?
         return nil if machines.empty?
         return ["checks with an interval (#{apps}) aren't run: #{TIMER} isn't installed",
-                "sudo #{SETUP_HOST} --install-service (or by hand: flk check --all)"]
+                "#{Util.setup_host_cmd} (or by hand: flk check --all)"]
       end
       t = last_run
       return nil if t && Time.now - t < STALE_AFTER

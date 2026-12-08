@@ -25,7 +25,10 @@ Things to know:
 - `flk launch` reads `flk.toml` from the current directory; after that,
   `flk -a APP deploy` works from anywhere (flk records the config path).
 - Only `sudo ./setup-host.sh` needs root. Don't run it unless `flk context`
-  or `flk doctor` says to, and ask the user first.
+  or `flk doctor` says to, and ask the user first. `./install.sh` runs it
+  too (through sudo): never start that with `--yes` on a host you weren't
+  asked to set up. For another user: `setup-host.sh --user NAME`;
+  `--plan` shows what it would change, without root.
 
 Working on flk itself:
 
@@ -45,8 +48,12 @@ Working on flk itself:
   M6), gamebus (`~/m.gamebus`: `events --all -f --json`, `apps list
   --json`, `status --json`, `logs --no-tail`) and the game repos' own
   scripts.
-- Tests: `tests/run.sh --fast` (no VMs, no root), and `tests/run.sh` for the
-  full run. `./flk-sanity.sh` checks the host. Open issues are in `TODO.md`,
+- Tests: `tests/run.sh --fast` (no VMs, no root), `tests/run.sh --no-install`
+  (those and the VM tests: the everyday run) and `tests/run.sh` for the
+  full run, which adds an install in a VM of each distro (minutes each). The runner sets `FLK_HOST=local` and a fake ssh, so no test
+  command can reach another host; trying a checkout on a real peer is done
+  by hand, with `flkt-*` apps (`docs/remote-design.md`, "On a real peer").
+  Never leave an `flk.toml` in the checkout's root. `./flk-sanity.sh` checks the host. Open issues are in `TODO.md`,
   the order in `PLAN.md`, what's done and decided in `docs/history.md`.
 - Apps report flk bugs in their own `BUGS.flk.md` (`~/*/BUGS.flk.md` on
   the reference host). At the start of a session, read their "Open"
@@ -61,6 +68,11 @@ Working on flk itself:
   set `Flk::VERSION` (`lib/flk/util.rb`), commit as "Release X.Y.Z", and
   tag the commit on main `vX.Y.Z` (Dayne pushes the tag). New things
   raise MINOR, fixes alone raise PATCH.
+- nexus, the second flk host, follows this one: after a merge or release
+  here, bring it up to date with `ssh nexus "sh -c 'git -C
+  ~/Projects/d.flk pull-mud'"` (a pull on nexus from its git remote
+  `mud`, not a push from here; `docs/remote-design.md`, "Keeping the
+  hosts on one version"), then check with `flk -H nexus version --json`.
 - Commit, never push. Dayne pushes every repo by hand: end with what's
   waiting (`git log --oneline origin/main..main`), and leave git remotes,
   SSH keys and agents alone, even if a push or fetch fails.

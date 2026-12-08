@@ -92,6 +92,12 @@ a Dockerfile for it: `flk help dockerfile`.
   that failed, and `Build log: FILE`: every build's whole output is kept
   in `APP/builds/` (each kept release's as `vN.log`, `build_log` in
   `flk releases --json`; the last 3 failed builds as `vN-failed-TIME.log`).
+- **An app can live on another host.** With `[flk] host = "NAME"` in its
+  flk.toml, the commands about the app run on that flk host over ssh, and
+  `deploy` sends the directory first; `-H NAME` (or `FLK_HOST=NAME`) sends
+  any command, `-H local` keeps it here. Output, `--json` and exit codes
+  are that host's; exit 255 means ssh couldn't connect. `flk peers --json`
+  lists the hosts. Details: `flk help remote`.
 - **Where the config is.** `launch` uses the current directory. After an
   app's first `launch` or `deploy` there, flk remembers its config file
   (`config_path` in `status --json`), so `flk -a APP deploy` and
@@ -143,7 +149,7 @@ To ask whether this flk has a setting, look for its `key` (such as
   `[[services.ports]] port`: host ports to forward. Refused: ports below 1024
   (allow with `sudo FLK_MIN_PORT=N {{SRC}}/setup-host.sh`) and ports a host process
   listens on outside loopback. `flk ports` shows blocked ports and why.
-- `kill_timeout`: `30`, `"30s"` or `"2m"`. Default 10, at most {{MAX_KILL_TIMEOUT}} seconds.
+- `kill_timeout`: a duration: `30`, `"30s"`, `"2m"` (durations also take `"1h"` and `"1h30m"`). Default 10, at most {{MAX_KILL_TIMEOUT}} seconds.
 - `[[restart]]`: `policy` = `"on-failure"` (default: restart after a non-zero
   exit or a crash), `"always"` (after any exit) or `"never"`; `retries`
   (default 10; fly's `max_retries` is read too) restarts in a row, with 1, 2, 4... up to 60s between them,
@@ -186,9 +192,9 @@ To ask whether this flk has a setting, look for its `key` (such as
   release and the deploy stops. Also read: `[[services.tcp_checks]]`,
   `[[services.http_checks]]` (on that service's port), `[[http_service.checks]]`.
 
-  `interval` (`"5m"`, `90`): also try the check that often while the
+  `interval` (`"5m"`, `"1h"`, `90`): also try the check that often while the
   machine runs. `flk check` runs every check by hand; `flk-check.timer`
-  (`--install-service`) runs the ones with an interval, at most once a
+  (from `setup-host.sh`) runs the ones with an interval, at most once a
   minute. Each machine keeps its last results (`flk status`, `checks` in
   `status --json`), and a change is an event (`check.failed`,
   `check.recovered`). Checks report and never restart anything. A `log`
@@ -200,6 +206,35 @@ To ask whether this flk has a setting, look for its `key` (such as
   the command's last line); `flk deploy --no-preflight` skips it. For
   checks that would otherwise cost a long build: a stale download pin, a
   missing secret file. `flk build` doesn't run it.
+- `[deploy] before_roll = "CMD"` (flk only): the same kind of command, run
+  once the image is built and just before the deploy touches the first
+  machine, with `FLK_APP`, `FLK_RELEASE` and `FLK_IMAGE` (the new image's
+  tag). For what must hold at that moment and may have changed during a
+  long build: nobody on the game server. A non-zero exit stops the deploy
+  (`before_roll failed; machines unchanged`): no release is recorded and
+  no backup taken, and the image is kept as the app's `flk build`, so the
+  next deploy's build comes from the cache. `flk deploy --no-before-roll`
+  skips it. It runs outside flk's lock, so it can call `flk status` or
+  `flk exec`; between it and the first machine's stop there is no build,
+  only a moment. `flk releases rollback` runs neither command.
+- `[deploy] local_before = "CMD"` and `local_after = "CMD"` (flk only):
+  commands of the place `flk deploy` is typed at, around the whole
+  deploy. For an app that runs on another host (`[flk] host`) they run
+  on this one, where the two above run on the app's host: tell a
+  service here that a planned stop is coming, and that it is over. Run
+  in the config's directory with `FLK_APP`, `FLK_DEPLOY_HOST` (where the
+  app runs) and `FLK_RELEASE` (the app's current release at that moment:
+  the old one for `local_before`, and for `local_after` when the deploy
+  failed; empty before a first deploy). `local_before` runs first, and a
+  non-zero exit stops the deploy with nothing sent, built or changed.
+  `local_after` runs whenever `local_before` passed, however the deploy
+  ended (an error, Ctrl-C), with `FLK_DEPLOY_RESULT` = `succeeded` or
+  `failed`; its own failure is a warning. A machine that went back to
+  its old release is a `failed` deploy (`flk events` has the
+  `machine.rolled_back`). A flk that is killed outright (kill -9, a
+  laptop that loses power) runs no `local_after`: whatever waits for it
+  needs a timeout of its own. `flk deploy --no-local-hooks` skips both;
+  `flk releases rollback` runs neither.
 - `[flk] internal_hosts = true` (flk only): fly's `.internal` names, from
   `/etc/hosts` rather than DNS. The app's machines get a line per machine
   on this host: `IP APP.internal ID.vm.APP.internal NAME.vm.APP.internal`
@@ -248,12 +283,26 @@ To ask whether this flk has a setting, look for its `key` (such as
   `{ console = "LINE", wait = "REGEX", timeout = 60 }` typed into the app's
   stdin. `post` hooks run even if the backup failed. `settle` (default 5):
   seconds between `pre` and the copy, for the guest to write out its cache.
-  `keep`: backups per volume. `verify`: a host command that checks a
+  `keep`: backups per volume, the newest ones. `keep_daily`,
+  `keep_weekly`: beside those, the newest good backup of each of that
+  many days, and weeks, that have one (0, the default: none; `flk help
+  operate`, "A longer history"). `verify`: a host command that checks a
   backup after e2fsck (by `flk volumes backup` and `flk volumes verify`),
   run in the flk.toml's directory with `FLK_BACKUP` (the image file),
   `FLK_APP`, `FLK_VOLUME` and `FLK_BACKUP_REASON` (`backup`,
   `before_deploy` or `verify`); exit 0 means good. It can read files without
   mounting: `debugfs -R 'stat /world/level.dat' "$FLK_BACKUP"`.
+  `changed`: a host command that `flk volumes backup --if-changed` (what
+  a scheduled job runs) asks before it copies anything: exit 10 means
+  nothing is new since the newest good backup, so none is made; any other
+  exit, a failure or a hang backs up. It runs in the flk.toml's directory
+  with `FLK_APP`, `FLK_VOLUMES` and `FLK_NEWEST_BACKUP` (that backup's
+  time; `FLK_NEWEST_BACKUP_EPOCH` in seconds), and its last line is the
+  reason in the `backup.skipped` event. A volume no machine is running on
+  needs no hook: nothing is new if its image wasn't written since. A
+  skip marks the backup as still current (`checked_at` in `volumes
+  backups --json`), which is what the host's backup-age checks count
+  from. Backups by hand and before a deploy never ask.
   `before_deploy = true`: deploys and rollbacks back up each machine's
   volumes while it's stopped for the update (a full copy unless the backup
   dir is on XFS/btrfs with the volumes: it adds to the downtime). If the new
@@ -288,19 +337,59 @@ several lines (rsync's, podman's) has them joined with " · ".
 
 {{EVENT_TYPES}}
 
+`flk events --follow --json` prints one line that is not an event:
+`{ "at", "type": "follow.live" }`, once, after the history it starts
+with (`--since TIME`, or the last `-n N`) and before the first new
+event, also when that history is empty. A tool that must treat the two
+differently (an old `machine.exited` isn't a crash now) reads one
+stream and switches at that line, without comparing `at` to its own
+clock, which for `-H HOST` is another host's. Nothing falls between:
+history and new events are read from one open file. It is never
+stored, so `flk events` without `--follow` never shows it, and the
+plain-text output has no such line.
+
+Some events carry their facts as keys of their own beside `detail`, for
+tools: read these, not the sentence, which may be reworded. A key is
+left out when it has no value; new keys may be added.
+
+- `machine.stopped`, `machine.started`, `machine.updated`,
+  `machine.rolled_back`, `machine.restarted`, `machine.paused`,
+  `machine.resumed`: `reason`, why flk did it. A stop with `reason`
+  `deploy` or `backup` is planned and its start follows; `stop` is one
+  somebody asked for. (`machine.exited` is a machine that went down by
+  itself.) New reasons may be added:
+
+{{EVENT_REASONS}}
+
+- `backup.succeeded`: `volume`, `file`, `mode` (`stop`, `live`, `pause`,
+  or `offline`: no machine was running), `fsck` (`clean`, `repaired`,
+  `errors`, `unchecked`), `verify` (the verify hook's result, when there
+  is one), `secs`, `bytes` (what the backup takes on disk), `reason`
+  (`backup`, or `before_deploy`).
+- `backup.failed`: `volume`, `step` (`space`, `hook`, `copy`, `verify`).
+- `backup.skipped`: `volume`, `file` (the backup that is still current),
+  `why`.
+- `backup.copied`: `volume`, `file`, `to`, `secs`. `backup.copy_failed`:
+  `volume`, `to`.
+
 A deploy that fails before it touches a machine (the build, or a check
 before the roll) is a `deploy.failed` whose `release` is the unchanged
 current one and whose `detail` starts with `build failed; machines
-unchanged` (or `deploy failed; ...`); after a failed build, `detail` ends
+unchanged` (or `preflight failed; ...`, `before_roll failed; ...`,
+`deploy failed; ...`); after a failed build, `detail` ends
 with the build's own first error line and `log` names its saved output.
 A health-check failure during the
 roll is a `deploy.failed` for the new release, its `detail` starting with
-`vN failed its health checks`.
+`vN failed its health checks`. A deploy stopped during the roll (Ctrl-C,
+TERM, the flk on another host that sent it going away) is one too:
+`interrupted during the roll (SIGTERM); machines left as they were: ID
+running on vN, ...`. Nothing is put back; `flk deploy` again carries on.
 
 ## Commands
 
-Global option for every command: `-a, --app APP`. `flk COMMAND --help` works
-everywhere.
+Global options for every command: `-a, --app APP`, and `-H, --on-host HOST`
+to run it on another flk host (`flk help remote`). `flk COMMAND --help`
+works everywhere.
 
 {{COMMANDS}}
 
@@ -317,6 +406,9 @@ everywhere.
 - `FLK_DNS`: resolvers handed to machines (default `1.1.1.1 9.9.9.9`)
 - `FLK_TMUX_SOCKET`: name of flk's own tmux server (default `flk`)
 - `FLK_LOG_MAX_MB`: size at which a machine's `console.log` rotates to `console.log.1` (default 10); an app sets its own with `[flk] log_max_mb`
+- `FLK_HOST`: run commands on this flk host, as `-H` does; `local` keeps them here whatever flk.toml says
+- `FLK_SSH`: the ssh command used to reach another flk host (default `ssh`), split as a shell would, so it can carry options: `FLK_SSH="ssh -o ControlMaster=auto -o ControlPersist=120 -o ControlPath=$XDG_RUNTIME_DIR/flk-ssh/%C"` shares one connection between flk commands. Sending a directory (rsync) uses it too. flk adds its own options after yours (`BatchMode` without a terminal, `ConnectTimeout=8`, `ServerAliveInterval=15`, `ServerAliveCountMax=3`), then the destination
+- `FLK_REMOTE_FLK`: flk's path on the other host, when it isn't on its `PATH` or in `~/.local/bin`
 - `NO_COLOR`: plain output
 
 ## Files
@@ -330,6 +422,8 @@ everywhere.
         machines/ID/
           machine.json  vm.json  rootfs.ext4  config.ext4
           console.log  console.log.1  firecracker.log  fc.sock  pid
+      src/APP/            an app's directory, sent here by another host's deploy
+      remote_apps.json    apps this host deployed to another one, and where
 
 The flk source is at `{{SRC}}`. Host setup lives in `setup-host.sh`, the host
 checker in `flk-sanity.sh`, and end-to-end tests in `tests/run.sh`. Known rough

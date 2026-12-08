@@ -38,7 +38,8 @@ module Flk
       "uninstall" => "Removing apps, host setup and files",
       "dockerfile" => "Writing a Dockerfile for flk: the guest is a VM, not a container",
       "host" => "Looking after the host while apps run: services, upgrades, disk space",
-      "bugs" => "Reporting flk bugs from an app: the BUGS.flk.md format"
+      "bugs" => "Reporting flk bugs from an app: the BUGS.flk.md format",
+      "remote" => "An app written on one host and run on another: [flk] host, -H, what is sent"
     }.freeze
 
     LIST = [
@@ -64,22 +65,28 @@ module Flk
       { name: "setup", group: "Setup",
         opts: [["--fix", "Apply auto-fixable issues after setup: PATH symlink and podman short-name registries"]],
         summary: "Download firecracker + guest kernel (no root), then run doctor",
-        notes: ["Root setup (bridge, taps, NAT, port helper, boot units) is separate: sudo #{SETUP_HOST} --install-service",
+        notes: ["Root setup (bridge, taps, NAT, port helper, boot units) is separate: sudo #{SETUP_HOST}",
                 "A newer guest kernel replaces the old one, and setup says so. Running machines keep the kernel they booted " \
                 "until their next start; flk status names them, and each release and boot records its kernel (flk releases).",
                 "--fix also creates ~/.local/bin/flk and configures podman short image names (FROM ruby:3.3) if either is missing. Safe to re-run."] },
       { name: "doctor", group: "Setup", opts: [JSON_OPT], json: true,
         summary: "Check host readiness",
-        notes: ['--json prints {"schema", "ok", "checks": [{"id", "label", "status", "hint"}], "services": [...]}; id names what is checked and stays the same while the label\'s wording and numbers change (a check that finds several problems repeats it); status is pass, fail or warn. warn means flk works but an optional feature (port forwarding) is off; ok is false only when a check fails.',
-                'services: flk-net.service, flk-machines.service and flk-tmux.service as systemd sees them: {"unit", "installed", "enabled", "active", "sub", "result", "since"}.'] },
-      { name: "version", group: "Setup", summary: "Print the flk version",
-        notes: ["What changed in each version: #{File.join(File.dirname(SHARE), 'CHANGELOG.md')}. " \
+        notes: ['--json prints {"schema", "ok", "checks": [{"id", "label", "status", "hint"}], "services": [...], "kernel", "memory"}; id names what is checked and stays the same while the label\'s wording and numbers change (a check that finds several problems repeats it); status is pass, fail or warn. warn means flk works but an optional feature (port forwarding) is off; ok is false only when a check fails.',
+                'services: flk-net.service, flk-machines.service and flk-tmux.service as systemd sees them: {"unit", "installed", "enabled", "active", "sub", "result", "since"}.',
+                'memory: {"total_mb", "available_mb", "machines_mb", "running_mb"}: the host\'s memory, what is free for more ' \
+                "(a machine takes its memory as its guest uses it, so this already counts the running ones), the memory_mb of every " \
+                "machine that runs or should, and of those running now. flk only tells it: nothing warns."] },
+      { name: "version", group: "Setup", summary: "Print the flk version", opts: [JSON_OPT], json: true,
+        notes: ['--json prints {"schema", "version", "host", "root", "subnet"}: host is this host\'s name among flk hosts ' \
+                "(name in host.toml, else the hostname), root its state dir, subnet its machines' network. " \
+                "It is what one flk host asks another (flk peers).",
+                "What changed in each version: #{File.join(File.dirname(SHARE), 'CHANGELOG.md')}. " \
                 "Between releases the checkout can be ahead of it: git -C #{File.dirname(SHARE)} describe --tags."] },
 
       { name: "resume", group: "Host",
         summary: "Start every machine that should be running (after a reboot, or after stop-all)",
         notes: ["Should be running: started, restarted, deployed or scaled, and not stopped with `flk machine stop` since. A machine whose app exited counts too.",
-                "flk-machines.service runs it at boot (sudo #{SETUP_HOST} --install-service).",
+                "flk-machines.service runs it at boot (sudo #{SETUP_HOST}).",
                 "-a APP limits it to one app."] },
       { name: "stop-all", group: "Host",
         summary: "Gracefully stop every running machine, remembering to resume them",
@@ -114,7 +121,9 @@ module Flk
         opts: [["--image IMAGE", "Deploy this image instead of building"],
                ["--no-rollback", "Leave a machine that fails its health checks on the new release (to debug it)"],
                ["--no-backup", "Skip this deploy's [flk.backup] before_deploy backups (and so the volumes' way back)"],
-               ["--no-preflight", "Skip the [deploy] preflight command"]],
+               ["--no-preflight", "Skip the [deploy] preflight command"],
+               ["--no-before-roll", "Skip the [deploy] before_roll command"],
+               ["--no-local-hooks", "Skip the [deploy] local_before and local_after commands"]],
         summary: "Build the image and roll machines to a new release",
         notes: ["Reads flk.toml / fly.toml in the current directory, or with -a APP the file flk recorded at the app's last launch/deploy, so it works from anywhere.",
                 "Creates machines on the first deploy (count from `flk scale count`, default 1); later deploys stop, update and reboot each machine in turn.",
@@ -123,6 +132,13 @@ module Flk
                 "A udp one can't be waited for: add a [checks] type = \"udp\" (or \"log\") to have the deploy wait for the app.",
                 "With [deploy] preflight = \"CMD\", the deploy first runs CMD on the host in the config's directory (env FLK_APP, " \
                 "FLK_RELEASE = the new version); a non-zero exit stops it before any backup or build, machines unchanged.",
+                "With [deploy] before_roll = \"CMD\", it runs CMD the same way once the image is built, just before the first " \
+                "machine is touched (also FLK_IMAGE, the new image's tag): for what a long build may have changed, such as " \
+                "players joining. A non-zero exit stops the deploy with machines unchanged and no release; the image is kept, " \
+                "so the next deploy's build comes from the cache. `flk releases rollback` runs neither command.",
+                "With [deploy] local_before / local_after, those commands run on the host where flk deploy is typed (for an app on " \
+                "another host: here, not there), before anything else and once the deploy is over, however it ended " \
+                "(FLK_DEPLOY_RESULT = succeeded or failed). A failing local_before stops the deploy before it starts.",
                 "Warns about flk.toml keys it doesn't know (typos).",
                 "Volumes named in [[mounts]] must exist first: flk volumes create NAME --size 1 (one per machine).",
                 "With [flk.backup] before_deploy, a backup that fails (its verify hook, say) stops the deploy and the machine " \
@@ -171,6 +187,15 @@ module Flk
                     "Only releases whose image is still kept can be used: the last two by default ([flk] keep_releases = N keeps more).",
                     "Volumes aren't touched unless --with-volumes; otherwise restore data with flk volumes restore."] }
         ] },
+      { name: "peers", group: "Host", opts: [JSON_OPT], json: true,
+        summary: "The other flk hosts this one knows, each asked over ssh: version, name, apps deployed there from here",
+        notes: ["Known: [peers] in #{Host::PATH} (name = \"ssh destination\"), and every host an app was deployed to from here.",
+                "A name that isn't listed is its own ssh destination, so `flk -H nexus status` needs no setup when `ssh nexus` works.",
+                '--json: [{"name", "dest", "reachable", "flk_version", "schema", "host", "subnet", "same_version", ' \
+                '"same_subnet", "apps", "why"}]; host is what the peer calls itself (what [flk] host must say), ' \
+                "apps the ones this host deployed there, why the reason when it can't be asked.",
+                "The same machine subnet on two hosts only matters once their machines must reach each other.",
+                "Exits 1 when a peer can't be reached. See: flk help remote."] },
       { name: "disk", group: "Host", opts: [JSON_OPT], json: true,
         summary: "Disk space flk uses, per app: release images, machine disks, volumes, logs; and backups",
         notes: ["Sizes are allocated bytes (sparse files count only what they use); --json also gives apparent sizes.",
@@ -211,7 +236,8 @@ module Flk
                          "null before a deploy); flk build checks the image as it is now."] },
                { name: "set", args: "KEY=VALUE...",
                  summary: "Set host-level config values in #{Host::PATH}",
-                 notes: ["Known keys: #{Host::KEYS.join(', ')}",
+                 notes: ["Known keys: #{Host::SETTABLE.join(', ')}. Tables (#{Host::TABLES.map { "[#{_1}]" }.join(', ')}) are " \
+                         "edited in the file. flk help --all --json lists every key with its type (host_keys).",
                          "Examples: flk config set backup_dir=/mnt/backups   flk config set backup_keep=5   " \
                          "flk config set bind=10.0.0.5,10.0.0.6",
                          "bind=A,B (a comma) writes a list; one address stays a string.",
@@ -222,7 +248,7 @@ module Flk
                          "replaced (a bad value leaves it unchanged). Run `flk doctor` to verify."] },
                { name: "unset", args: "KEY...",
                  summary: "Remove host-level config values from #{Host::PATH} (flk's defaults apply)",
-                 notes: ["Known keys: #{Host::KEYS.join(', ')}. A key that isn't set is reported, not an error.",
+                 notes: ["Known keys: #{Host::SETTABLE.join(', ')}. A key that isn't set is reported, not an error.",
                          "Checked like set before the file is replaced."] }] },
 
       { name: "machine", aliases: %w[machines m], group: "Machines", default_sub: "list",
@@ -286,15 +312,16 @@ module Flk
                 "Events go out when a result changes: check.failed (it passed before), check.recovered, and check.passed for " \
                 "the first pass since a boot. A check that keeps failing says so once.",
                 "A check with interval = \"5m\" in flk.toml is run on its own: #{Checks::TIMER} " \
-                "(sudo #{SETUP_HOST} --install-service) runs flk check --all --due every minute. A failing check is tried " \
+                "(sudo #{SETUP_HOST}) runs flk check --all --due every minute. A failing check is tried " \
                 "every minute until it passes again. flk doctor says when checks have an interval and the timer isn't running.",
                 "Not counted as failures: a check that hasn't passed yet within its grace_period after a boot (starting), " \
                 "and a machine flk is stopping, restarting or has paused for a backup. Stopped machines are skipped.",
                 "A log check is a fact of the boot: once its line is found it stays passed until the next boot. " \
                 "It reads the whole boot's console output, like flk logs --boot.",
                 "--json prints [{ app, machine, name, type, what, interval, ok, at, since, detail?, changed?, skipped? }]: " \
-                "ok is null with skipped (why it wasn't run or counted); changed is failed, recovered or passed when this run " \
-                "changed the result. Exit code #{CLI_CHECK_FAILED} when a check it ran is failing.",
+                "ok is null with skipped (a sentence: why it wasn't run or counted); changed is a word, or null when this run " \
+                "changed nothing: failed, recovered or passed (the boot's first pass) for an app's check, problem or " \
+                "recovered for a host row. Exit code #{CLI_CHECK_FAILED} when a check it ran is failing.",
                 "--host runs the host's checks, the ones flk doctor shows (bridge, units, the port helper, room on the disks, " \
                 "backups and their copies...), keeps each result, and sends an event when one changes: host.problem when a " \
                 "check starts to warn or fail, host.recovered when it passes again (the first run only takes stock). " \
@@ -398,6 +425,9 @@ module Flk
         json: true, summary: "What happened to apps and machines: starts, stops, exits, deploys, checks, backups, ports",
         notes: ["--json prints one object per line: { at, app, machine, type, release?, detail? }; " \
                 "at is UTC with milliseconds, and --since TIME includes events at TIME (so a reconnecting reader may see one twice).",
+                "--follow --json prints one line that is no event, { at, type: \"#{Events::LIVE}\" }, after the history it starts with " \
+                "(--since, -n) and before the first new event, also when there is no history: what comes before it already " \
+                "happened, what comes after is happening now.",
                 "Types: #{Events::TYPES.keys.join(', ')}. The full list with meanings is in flk help --all.",
                 "Kept in STATE/events.jsonl (rotated at 4MB to events.jsonl.1). --follow blocks by design; stop it with Ctrl-C."] },
       { name: "files", group: "Config & data",
@@ -453,7 +483,10 @@ module Flk
             summary: "Delete an unattached volume and its data (external volumes: unregister, keep the file)" },
           { name: "backup", args: "[ID|NAME...]",
             opts: [BACKUP_TO_OPT, ["--keep N", Integer, "Keep this many backups per volume (default: [flk.backup] keep, host backup_keep, 7)"],
+                   ["--keep-daily N", Integer, "Beside those, the newest good one of each of N days that have a backup (default: keep_daily, host backup_keep_daily, 0)"],
+                   ["--keep-weekly N", Integer, "The same for N weeks (default: keep_weekly, host backup_keep_weekly, 0)"],
                    ["--mode MODE", "stop, live or pause: override [flk.backup] mode"],
+                   ["--if-changed", "For a scheduled job: make no backup when nothing is new since the newest good one"],
                    ["--no-check", "Skip the e2fsck of the copy"],
                    ["--no-copy", "Don't copy it to backup_copy_to (host.toml) this time"]],
             summary: "Copy volumes (default: all of the app's) to the backup dir, then prune old copies",
@@ -468,7 +501,9 @@ module Flk
             opts: [BACKUP_TO_OPT, ["--dest DEST", "Where to: a dir (another disk) or HOST:DIR (rsync over ssh) " \
                                                   "(default: backup_copy_to in ~/.config/flk/host.toml)"],
                    ["--backup BACKUP", "Which backup (default: the latest)"],
-                   ["--keep N", Integer, "Copies kept at DEST per volume (default: backup_copy_keep, else backup_keep, 7)"]],
+                   ["--keep N", Integer, "Copies kept at DEST per volume (default: backup_copy_keep, else backup_keep, 7)"],
+                   ["--keep-daily N", Integer, "Beside those, one of each of N days (default: backup_copy_keep_daily, else backup_keep_daily, 0)"],
+                   ["--keep-weekly N", Integer, "The same for N weeks (default: backup_copy_keep_weekly, else backup_keep_weekly, 0)"]],
             summary: "Copy backups to another disk or host (off this machine), then prune old copies there",
             notes: ["Copies go to DEST/APP/VOLUME/, like the backup dir. Ones already there are skipped, " \
                     "so it's safe to rerun. Remote copies use rsync over ssh with keys (BatchMode: no password prompts), " \
@@ -481,14 +516,20 @@ module Flk
             opts: [BACKUP_TO_OPT,
                    ["--as NEW", "Restore into a new volume NEW instead (no stop, the volume is untouched); " \
                                 "names are lowercase letters, digits and underscores (e.g. world_restored)"],
-                   ["--path FILE", "With --as: create the new volume's image at FILE (flk never deletes it)"]],
+                   ["--path FILE", "With --as: create the new volume's image at FILE (flk never deletes it)"],
+                   ["--from-app APP", "Take the backup from APP's volume NAME, as a new volume of this app (named NAME, or --as NEW)"]],
             summary: "Replace a volume's data with a backup (default: the latest); its machine must be stopped",
             notes: ["BACKUP is a file name from flk volumes backups, or part of it (e.g. its date). " \
                     "The current image is kept beside it as FILE.before-restore-TIME, not deleted.",
                     "--as NEW copies the backup into a new, unattached volume while everything keeps running: " \
-                    "to test a restore, look inside (debugfs), or mount it in another app. " \
+                    "to test a restore or look inside (flk files ls NEW:/). " \
                     "NAME may be a volume that's gone (its backups remain). " \
-                    "If NEW is a [[mounts]] source, the next machine that needs one may attach it."] },
+                    "If NEW is a [[mounts]] source, the next machine that needs one may attach it.",
+                    "--from-app APP is how a backup gets into another app: flk -a TRIAL volumes restore NAME --from-app APP " \
+                    "copies APP's backup of NAME into a new volume of TRIAL (named NAME unless --as), on the same host. " \
+                    "Nothing of APP is stopped or changed, APP may be an app that's gone, and the volume is TRIAL's own: " \
+                    "flk apps destroy TRIAL removes it. For a restore drill: a trial app whose [[mounts]] source is that name, " \
+                    "this command, then flk deploy."] },
           { name: "verify", args: "[ID|NAME...]",
             opts: [BACKUP_TO_OPT, ["--backup BACKUP", "Which backup (default: the latest); part of its file name works"],
                    ["--all", "Every backup of each volume"], JSON_OPT],
@@ -511,7 +552,9 @@ module Flk
         ] }
     ].freeze
 
-    GLOBAL_OPTS = [["-a", "--app APP", "Act on this app instead of the one in ./flk.toml (any command)"]].freeze
+    GLOBAL_OPTS = [["-a", "--app APP", "Act on this app instead of the one in ./flk.toml (any command)"],
+                   ["-H", "--on-host HOST", "Run the command on another flk host, over ssh (or FLK_HOST; 'local' means here). " \
+                                            "Without it, [flk] host in flk.toml decides for commands about the app: flk help remote"]].freeze
 
     EXIT_CODES = { 0 => "success", 1 => "error (message on stderr, starting with 'Error:')",
                    CLI_CHECK_FAILED => "flk check: it ran, and a health check is failing", 130 => "interrupted (Ctrl-C)" }.freeze
@@ -565,7 +608,7 @@ module Flk
 
     def short_help
       out = ["flk: fly.io-style workflow for local Firecracker microVMs", "",
-             "Usage: flk COMMAND [SUBCOMMAND] [ARGS] [-a APP] [--help]", ""]
+             "Usage: flk COMMAND [SUBCOMMAND] [ARGS] [-a APP] [-H HOST] [--help]", ""]
       GROUPS.each do |g|
         out << g
         LIST.select { _1[:group] == g && !_1[:hidden] }.each do |c|
@@ -607,6 +650,7 @@ module Flk
         notes.each { out << "  - #{_1}" }
       end
       out << "" << "Global: -a, --app APP   act on this app instead of the one in ./flk.toml"
+      out << "        -H, --on-host HOST   run it on another flk host over ssh (flk help remote)"
       out.join("\n")
     end
 
@@ -700,7 +744,7 @@ module Flk
             -i|--instance) COMPREPLY=($(compgen -W "$(__flk_ids)" -- "$cur")); return ;;
             --path|--from-dir) COMPREPLY=($(compgen -f -- "$cur")); return ;;
           esac
-          while [[ ${words[cmd_at]} == -a || ${words[cmd_at]} == --app ]]; do cmd_at=$((cmd_at + 2)); done
+          while [[ ${words[cmd_at]} == -a || ${words[cmd_at]} == --app || ${words[cmd_at]} == -H || ${words[cmd_at]} == --on-host ]]; do cmd_at=$((cmd_at + 2)); done
           if [[ $cword -eq $cmd_at ]]; then
             COMPREPLY=($(compgen -W "#{cmds.join(' ')} --help --version -a" -- "$cur")); return
           fi
@@ -735,6 +779,8 @@ module Flk
         "commands" => LIST.map { ser.call(_1) },
         # flk.toml keys: { key, table, name, type, default, flk_only, read, doc }
         "config_keys" => ConfigKeys.all,
+        # host.toml keys: { name, type (string, number, list, table), settable (by flk config set), min?, max? }
+        "host_keys" => Host.keys_info,
         "topics" => TOPICS
       }
     end

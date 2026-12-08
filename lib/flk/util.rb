@@ -18,7 +18,7 @@ require "rbconfig"
 module Flk
   # What changed in each version is in CHANGELOG.md; a release sets this
   # (AGENTS.md), and 05-cli checks the two agree.
-  VERSION = "0.7.0"
+  VERSION = "0.10.0"
   # The "schema" of flk's JSON documents (context, doctor, help --all):
   # adding fields keeps it; renaming, removing or retyping one bumps it.
   JSON_SCHEMA = 1
@@ -81,13 +81,27 @@ module Flk
       end
     end
 
-    # The root setup command for a hint. With the boot units installed it's
-    # --install-service (the setup plus the units): the units keep the
-    # settings they were installed with (env: "FLK_TAPS=32"), and a plain
-    # run would leave them, and the helper they go with, behind.
+    # Does this user have sudo? Root, or a member of the group that grants
+    # it here. Not asked of sudo itself: a refused `sudo -n true` is logged
+    # as an incident, and doctor runs every few minutes. (FLK_NO_SUDO: tests.)
+    def sudo?
+      return false if ENV["FLK_NO_SUDO"]
+      return true if Process.uid.zero?
+      @sudo = (Process.groups.filter_map { Etc.getgrgid(_1).name rescue nil } & %w[sudo wheel admin]).any? if @sudo.nil?
+      @sudo
+    end
+
+    # A command that needs root, worded for who reads it: to type, or to
+    # hand to an admin. The flk user may have no sudo at all.
+    def root_cmd(cmd) = sudo? ? "sudo #{cmd}" : "ask an admin to run: sudo #{cmd}"
+
+    # The root setup command for a hint: the whole path, and who it is for
+    # (an admin running it for someone else would otherwise set the host up
+    # for themselves). env: a setting to change ("FLK_TAPS=32"). A plain
+    # run includes the boot units.
     def setup_host_cmd(env = nil)
-      units = File.exist?("/etc/systemd/system/flk-net.service")
-      ["sudo", env, SETUP_HOST, ("--install-service" if units)].compact.join(" ")
+      me = Etc.getpwuid(Process.uid).name
+      root_cmd([env, SETUP_HOST, "--user", me].compact.join(" "))
     end
 
     # When the host booted (btime in /proc/stat); the epoch if unknown.
@@ -122,7 +136,20 @@ module Flk
       Open3.popen2e(*cmd) do |_in, io, wait|
         io.each_line { |l| $stdout.print l; $stdout.flush; tee&.write(l); out << l }
         [out, wait.value]
+      rescue SignalException
+        stop_child(wait)
+        raise
       end
+    end
+
+    # flk is being stopped (TERM from a peer's watchdog or a service
+    # manager, Ctrl-C) while it waits for a command: the command goes too.
+    # Without this a build went on until its step next wrote something,
+    # with flk waiting for it.
+    def stop_child(thread)
+      Process.kill("TERM", thread.pid)
+    rescue SystemCallError
+      nil
     end
 
     def mkfs_ext4(path, size_mb, label:, from_dir: nil)

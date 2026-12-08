@@ -3,7 +3,11 @@ module Flk
   class CLI
     private
 
-    def cmd_version(_args, _o) = puts("flk #{VERSION}")
+    def cmd_version(_args, o)
+      return puts("flk #{VERSION}") unless o[:json]
+      puts JSON.pretty_generate({ "schema" => JSON_SCHEMA, "version" => VERSION, "host" => Peer.self_name, "root" => ROOT,
+                                  "subnet" => "#{Net::SUBNET}.0/24" })
+    end
 
     def cmd_help(args, o)
       if o[:all]
@@ -40,6 +44,7 @@ module Flk
           .gsub("{{MAX_KILL_TIMEOUT}}", AppConfig::MAX_KILL_TIMEOUT.to_s)
           .gsub("{{SCHEMA}}", JSON_SCHEMA.to_s)
           .gsub("{{EVENT_TYPES}}", Events::TYPES.map { |k, v| "- `#{k}`: #{v}" }.join("\n"))
+          .gsub("{{EVENT_REASONS}}", Events::REASONS.map { |k, v| "- `#{k}`: #{v}" }.join("\n"))
     end
 
     def cmd_completion(args, _o)
@@ -69,17 +74,13 @@ module Flk
     # Fail before the download, not halfway through (curl) or at the first
     # deploy (the rest).
     def setup_preflight_packages!
-      missing = { "curl" => "curl", "tmux" => "tmux", "mkfs.ext4" => "e2fsprogs", "fakeroot" => "fakeroot" }
-                 .reject { |bin, _| Util.which(bin) }
-                 .values
+      missing = %w[curl tmux mkfs.ext4 fakeroot].reject { Util.which(_1) }.map { Packages.package_for(_1) }
       eng = begin; Image.engine; rescue Error; nil; end
-      missing << "podman (or docker)" unless eng
+      missing << "podman" unless eng
       return if missing.empty?
 
-      sanity = File.join(File.dirname(SHARE), "flk-sanity.sh")
-      raise Error,
-            "missing packages: #{missing.join(', ')}. " \
-            "Run #{sanity} --only packages for the exact install command, then re-run flk setup"
+      raise Error.new("missing packages: #{missing.join(', ')}#{' (podman, or docker)' unless eng}",
+                      next_steps: ["#{Util.setup_host_cmd} (it installs them)", "flk setup"])
     end
 
     def setup_post_fixes(o)
@@ -140,7 +141,8 @@ module Flk
       ok = results.none? { _1["status"] == "fail" }
       if o[:json]
         return puts(JSON.pretty_generate("schema" => JSON_SCHEMA, "ok" => ok, "checks" => results,
-                                         "services" => services_status, "kernel" => host_kernel))
+                                         "services" => services_status, "kernel" => host_kernel,
+                                         "memory" => host_memory, "setup" => host_setup))
       end
       icons = { "pass" => Util.green("✔"), "fail" => Util.red("✘"), "warn" => Util.yellow("!") }
       warns, main = results.partition { _1["status"] == "warn" }
@@ -152,6 +154,18 @@ module Flk
       end
     end
 
+    SETUP_RECORD = "/etc/flk/setup.json".freeze
+
+    # What setup-host.sh left when root last ran it: { user, at, version,
+    # checks: { ufw: { status, detail }, ... } }. nil on a host set up
+    # before it wrote one, or when it can't be read.
+    def host_setup(path = ENV["FLK_SETUP_RECORD"] || SETUP_RECORD)
+      r = JSON.parse(File.read(path))
+      { "user" => r["user"], "at" => r["at"], "version" => r["flk_version"], "checks" => r["checks"] }
+    rescue SystemCallError, JSON::ParserError
+      nil
+    end
+
     # The guest kernel machines boot from now on: { path, version, sha256 }.
     def host_kernel = Kernel.info&.then { { "path" => VM.kernel }.merge(_1) }
 
@@ -161,7 +175,9 @@ module Flk
       # says (flk check --host follows a check by it); a check that finds
       # several problems repeats its id.
       record = lambda do |id, label, status, hint|
-        results << { "id" => id, "label" => label, "status" => status, "hint" => status == "pass" ? nil : hint }
+        hint = nil if status == "pass"
+        # needs_root: the fix is root's to run (for a user without sudo: an admin's)
+        results << { "id" => id, "label" => label, "status" => status, "hint" => hint, "needs_root" => hint.to_s.include?("sudo ") }
       end
       check = ->(id, label, ok, hint = nil) { record[id, label, ok ? "pass" : "fail", hint] }
       check["kvm", "/dev/kvm read/write", File.readable?("/dev/kvm") && File.writable?("/dev/kvm"),
@@ -174,11 +190,11 @@ module Flk
       fc = begin; VM.firecracker_bin; rescue Error; nil; end
       check["firecracker", "firecracker #{fc}", !fc.nil?, "flk setup"]
       check["kernel", "guest kernel #{VM.kernel}", File.exist?(VM.kernel), "flk setup"]
-      { "tmux" => "tmux", "mkfs.ext4" => "e2fsprogs", "fakeroot" => "fakeroot" }.each do |bin, pkg|
-        check["bin:#{bin}", bin, !Util.which(bin).nil?, "install #{pkg}"]
+      %w[tmux mkfs.ext4 fakeroot].each do |bin|
+        check["bin:#{bin}", bin, !Util.which(bin).nil?, Packages.hint(bin)]
       end
       eng = begin; Image.engine; rescue Error; nil; end
-      check["engine", "container engine (#{eng || 'none'})", !eng.nil?, "install podman (or docker)"]
+      check["engine", "container engine (#{eng || 'none'})", !eng.nil?, "#{Packages.hint('podman')} (or docker)"]
       if eng && Image.podman?(eng)
         if Image.short_names_resolve?
           record["short_names", "podman resolves short image names (FROM ruby:3.3)", "pass", nil]
@@ -200,6 +216,7 @@ module Flk
       boot_service_check(record)
       exit_hook_check(record)
       tmux_server_check(record)
+      memory_check(record)
       disk_space_check(record)
       backup_check(record)
       services_check(record)
@@ -208,6 +225,32 @@ module Flk
       agent_check(record)
       check_runner_check(record)
       results
+    end
+
+    # The host's memory and what machines are set to take of it, in MB:
+    # { total_mb, available_mb, machines_mb, running_mb }. machines_mb is
+    # the memory_mb of every machine that runs or should (flk resume would
+    # start it); running_mb of those running now. A machine uses its
+    # memory as its guest touches it, so available_mb already has what the
+    # running ones took. nil where /proc/meminfo can't be read.
+    def host_memory(meminfo = (File.read("/proc/meminfo") rescue ""))
+      kb = meminfo.scan(/^(\w+):\s+(\d+) kB/).to_h { [_1, _2.to_i] }
+      return nil unless kb["MemTotal"] && kb["MemAvailable"]
+      ms = App.all.flat_map(&:machines)
+      mb = ->(list) { list.sum { _1.config["memory_mb"].to_i } }
+      running = ms.select(&:running?)
+      { "total_mb" => kb["MemTotal"] / 1024, "available_mb" => kb["MemAvailable"] / 1024,
+        "machines_mb" => mb[(running + ms.select { _1.desired_state == "started" }).uniq(&:id)], "running_mb" => mb[running] }
+    end
+
+    # Told, never judged: how much is too much depends on what the
+    # machines really use (flk machine stats).
+    def memory_check(record)
+      m = host_memory or return
+      gb = ->(v) { format("%.1fG", v / 1024.0) }
+      label = "memory: #{gb[m['total_mb']]}, #{gb[m['available_mb']]} available; machines are set to use #{gb[m['machines_mb']]}"
+      label += " (#{gb[m['running_mb']]} of it running now)" if m["running_mb"] != m["machines_mb"]
+      record["memory", label, "pass", nil]
     end
 
     # Directories whose disks must be mounted while machines run: flk's
@@ -248,7 +291,7 @@ module Flk
       else
         ["boot service doesn't wait for #{target} (holding #{dir}; nofail or network mount): " \
          "a reboot could start or stop machines without it",
-         "sudo #{SETUP_HOST} --install-service (regenerates it)"]
+         "#{Util.setup_host_cmd} (regenerates it)"]
       end
     rescue Error, SystemCallError
       nil # no findmnt/systemd: nothing to check
@@ -396,10 +439,9 @@ module Flk
     # what flk's backups there take now.
     def backup_space_check(record, root)
       free = Backup.free_bytes(root)
-      host_keep = Backup.keep(nil)
       now = 0
       steady = App.all.sum do |a|
-        keep = ((config_for(a.name)&.backup || {})["keep"] rescue nil) || host_keep
+        keep = Backup.keep((config_for(a.name)&.backup rescue nil)).most
         a.volumes.sum do |v|
           bs = Backup.list(root, a.name, v)
           now += bs.sum { _1["bytes_used"] }
@@ -412,7 +454,7 @@ module Flk
               "#{Backup.gb(free)} free; #{%w[xfs btrfs].include?(fs) ? "#{fs}: copies of volumes on it are instant" : "full copies (#{fs || '?'} has no reflinks)"}"
       if steady > room * 0.9
         record["backup_space", "#{label}: that's tight (#{(100.0 * steady / room).round}% of #{Backup.gb(room)})", "warn",
-               "lower backup_keep / [flk.backup] keep, or give #{root} more space"]
+               "lower backup_keep / [flk.backup] keep (or their _daily, _weekly), or give #{root} more space"]
       else
         record["backup_space", label, "pass", nil]
       end
@@ -456,13 +498,15 @@ module Flk
       days = Host.settings["backup_warn_days"] or return
       old = App.all.flat_map do |a|
         a.volumes.filter_map do |v|
-          newest = Backup.list(root, a.name, v).filter_map { Time.parse(_1["created_at"].to_s) rescue nil }.max or next
-          "#{a.name}/#{v['name']} (newest #{Util.ago(newest.utc.iso8601)})" if Time.now - newest > days * 86_400
+          bs = Backup.list(root, a.name, v)
+          newest = bs.filter_map { Backup.time_of(_1["created_at"]) }.max or next
+          # counted from the last time a job found it still current (backup --if-changed)
+          "#{a.name}/#{v['name']} (newest #{Util.ago(newest.utc.iso8601)})" if Time.now - Backup.fresh_at(bs) > days * 86_400
         end
       end
       if old.any?
         record["backup_age", "no backup in #{days} days: #{old.join(', ')}", "warn",
-               "is the backup job running? By hand: flk -a APP volumes backup"]
+               "is the backup job running? By hand: flk -a APP volumes backup (a job that skips quiet days: backup --if-changed)"]
       else
         record["backup_age", "every backed-up volume has a backup from the last #{days} days", "pass", nil]
       end
@@ -476,7 +520,7 @@ module Flk
         a.volumes.filter_map do |v|
           bs = Backup.list(root, a.name, v)
           next if bs.empty?
-          t = Backup.newest_copy(bs, Backup.remote?(dest) ? dest : File.expand_path(dest))
+          t = Backup.copy_fresh_at(bs, Backup.remote?(dest) ? dest : File.expand_path(dest))
           "#{a.name}/#{v['name']} (#{t ? "newest copy #{Util.ago(t.utc.iso8601)}" : 'never copied'})" if t.nil? || Time.now - t > days * 86_400
         end
       end
@@ -516,7 +560,7 @@ module Flk
     def boot_service_check(record)
       unit = "/etc/systemd/system/flk-machines.service"
       ok = File.exist?(unit) && system("systemctl", "is-enabled", "--quiet", "flk-machines.service", err: File::NULL)
-      fix = "sudo #{SETUP_HOST} --install-service"
+      fix = Util.setup_host_cmd
       if !ok
         record["boot_service", "boot service: after a reboot the network and machines stay down", "warn", fix]
       elsif !File.exist?("/etc/systemd/system/#{VM::SERVER_UNIT}")
@@ -525,6 +569,8 @@ module Flk
       elsif !File.read("/etc/systemd/system/#{VM::SERVER_UNIT}").include?("ExecStartPost=")
         record["boot_service", "#{VM::SERVER_UNIT} predates resuming after a restart: if it's restarted (needrestart after " \
                "an apt upgrade), every machine stays stopped until flk resume", "warn", fix]
+      elsif (problem = net_unit_problem)
+        record["boot_service", problem, "warn", fix]
       elsif (gaps = mount_dirs.filter_map { mount_gap(_1) }).any?
         gaps.each { |problem, how| record["boot_service", problem, "warn", how] }
       else
@@ -532,6 +578,25 @@ module Flk
       end
     rescue SystemCallError
       record["boot_service", "boot service: systemctl not found", "warn", "after a reboot: #{Util.setup_host_cmd} && flk resume"]
+    end
+
+    NET_HELPER = "/usr/local/libexec/flk-net".freeze
+
+    # What root runs for the network at boot must be the root-owned copy
+    # setup-host.sh installs, and that copy must be this flk's. nil when
+    # it is. (Arguments: for tests.)
+    def net_unit_problem(unit = (File.read("/etc/systemd/system/flk-net.service") rescue ""),
+                         installed = (File.read(NET_HELPER) rescue nil),
+                         ours = File.read(File.join(LIBEXEC, "flk-net")))
+      runs = unit[/^ExecStart=-?(\S+)/, 1]
+      if runs != NET_HELPER
+        return "flk-net.service runs #{runs || 'nothing'} as root at every boot: a file in a checkout, " \
+               "which whoever owns the checkout can edit. This flk installs a root-owned copy instead"
+      end
+      v = ->(text) { text.to_s[/^# flk-net version: (\d+)/, 1] }
+      return "#{NET_HELPER} is missing: the network won't come up at boot" unless installed
+      return nil if v[installed] == v[ours]
+      "#{NET_HELPER} (version #{v[installed] || '?'}) isn't this flk's (version #{v[ours]}): the network at boot is the older one"
     end
 
     # Optional: without it machines run, but [[services.ports]] isn't forwarded.

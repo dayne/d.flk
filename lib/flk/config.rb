@@ -113,6 +113,17 @@ module Flk
 
     def rootfs_extra_mb = (data.dig("flk", "rootfs_extra_mb") || 512).to_i
 
+    # [flk] host: the flk host this app runs on (Peer). nil: wherever flk
+    # is run. On that host itself the key changes nothing.
+    def host
+      v = data.dig("flk", "host")
+      return nil if v.nil?
+      unless v.is_a?(String) && v.match?(Peer::NAME) && v != Peer::LOCAL
+        raise Error, "[flk] host is the name of a flk host, e.g. host = \"nexus\" (got '#{v}')"
+      end
+      v
+    end
+
     # [flk] log_max_mb: the size at which this app's machines rotate
     # console.log to console.log.1 (nil: the host's FLK_LOG_MAX_MB).
     def log_max_mb
@@ -160,16 +171,21 @@ module Flk
       v
     end
 
-    # 30, "30s" or "2m" as seconds, like fly's durations; default when nil.
+    DURATION_WANTED = 'want seconds, or a number with s, m or h: 30, "30s", "5m", "1h", "1h30m"'.freeze
+
+    # 30, "30s", "2m", "1h" or "1h30m" as seconds, like fly's durations;
+    # default when nil.
     def self.seconds(v, default, label)
       return default if v.nil?
       s = v.to_s.strip.downcase
-      raise Error, "can't parse #{label} '#{v}' (want seconds, e.g. 30 or \"30s\")" unless s =~ /\A(\d+)(s|m)?\z/
-      $2 == "m" ? $1.to_i * 60 : $1.to_i
+      return s.to_i if s.match?(/\A\d+\z/)
+      m = s.match(/\A(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\z/)
+      raise Error, "can't parse #{label} '#{v}' (#{DURATION_WANTED})" if s.empty? || m.nil?
+      m[1].to_i * 3600 + m[2].to_i * 60 + m[3].to_i
     end
 
     # fly's kill_timeout: seconds between the stop signal and a hard kill.
-    # Accepts 30 or "30s"/"2m", like fly. Default 10 (flk's old fixed value).
+    # Accepts 30, "30s" or "2m", like fly. Default 10 (flk's old fixed value).
     def kill_timeout
       v = data["kill_timeout"]
       secs = AppConfig.seconds(v, 10, "kill_timeout")
@@ -321,11 +337,23 @@ module Flk
 
     # [deploy] preflight (flk only): a host command a deploy runs first, in
     # the config's directory, before any backup or build; nil when unset.
-    def preflight
+    def preflight = deploy_hook("preflight")
+
+    # [deploy] before_roll (flk only): a host command a deploy runs once the
+    # image is built, just before it touches the first machine; nil when unset.
+    def before_roll = deploy_hook("before_roll")
+
+    # [deploy] local_before / local_after (flk only): commands run on the
+    # host where `flk deploy` was typed, around the whole deploy, wherever
+    # the app runs; nil when unset.
+    def local_before = deploy_hook("local_before")
+    def local_after = deploy_hook("local_after")
+
+    def deploy_hook(key)
       d = data["deploy"]
-      return nil unless d.is_a?(Hash) && d["preflight"]
-      cmd = d["preflight"]
-      raise Error, "[deploy] preflight must be a command string" unless cmd.is_a?(String) && !cmd.strip.empty?
+      return nil unless d.is_a?(Hash) && d[key]
+      cmd = d[key]
+      raise Error, "[deploy] #{key} must be a command string" unless cmd.is_a?(String) && !cmd.strip.empty?
       cmd
     end
 
@@ -441,6 +469,9 @@ module Flk
     #   settle = seconds between the pre hooks and the copy (default 5): the
     #     guest writes its cached data out within about a second
     #   keep = backups to keep of each volume (else host backup_keep, else 7)
+    #   keep_daily, keep_weekly = beside those, the newest good backup of
+    #     each of this many days / weeks that have one (else the host's
+    #     backup_keep_daily / backup_keep_weekly, else 0)
     BACKUP_MODES = %w[stop live pause].freeze
 
     def backup
@@ -451,12 +482,15 @@ module Flk
       hooks = %w[pre post].to_h { |k| [k, Array(b[k]).map { backup_hook(_1, k) }] }
       verify = b["verify"]
       raise Error, "[flk.backup] verify is a host command (a string)" unless verify.nil? || verify.is_a?(String)
+      changed = b["changed"]
+      raise Error, "[flk.backup] changed is a host command (a string)" unless changed.nil? || changed.is_a?(String)
       bd = b["before_deploy"]
       raise Error, "[flk.backup] before_deploy is true or false" unless [nil, true, false].include?(bd)
       { "mode" => mode, "settle" => Integer(b["settle"] || 5),
-        "keep" => b["keep"] && Integer(b["keep"]), "verify" => verify, "before_deploy" => bd == true }.merge(hooks)
+        "keep" => b["keep"] && Integer(b["keep"]), "keep_daily" => b["keep_daily"] && Integer(b["keep_daily"]),
+        "keep_weekly" => b["keep_weekly"] && Integer(b["keep_weekly"]), "verify" => verify, "changed" => changed, "before_deploy" => bd == true }.merge(hooks)
     rescue ArgumentError, TypeError
-      raise Error, "[flk.backup] settle and keep must be numbers"
+      raise Error, "[flk.backup] settle, keep, keep_daily and keep_weekly must be numbers"
     end
 
     private
@@ -487,17 +521,25 @@ module Flk
   # Settings for this host (not an app): ~/.config/flk/host.toml.
   #   backup_dir  = "/data/flk-backups"   # where flk volumes backup copies to
   #   backup_keep = 7                     # backups kept per volume
+  #   backup_keep_daily = 7               # beside those: the newest of each of
+  #   backup_keep_weekly = 4              # this many days / weeks with a backup
   #   address     = "10.47.11.3"          # the address flk tells people to use
   #   bind        = "10.47.11.3"          # forward ports only there (default
   #                                       # for apps without [flk] bind)
   #   backup_copy_to   = "/mnt/usb/flk" or "user@nas:/srv/flk"  # after each
   #                                       # backup, copy it there too
-  #   backup_copy_keep = 7                # copies kept there per volume
+  #   backup_copy_keep = 7                # copies kept there per volume (and
+  #                                       # backup_copy_keep_daily, _weekly)
   #   backup_copy_warn_days = 8           # doctor warns when the newest copy is older
   #   backup_warn_days = 2                # doctor warns when a backed-up volume has
   #                                       # no backup that recent (unset: not checked)
   #   disk_warn_percent = 90              # doctor warns when the disk under flk's
   #                                       # state or volumes is this full
+  #   name = "mud"                        # this host's name among flk hosts
+  #                                       # (default: the hostname); an app whose
+  #                                       # [flk] host says it runs here
+  #   [peers]                             # other flk hosts: name = ssh destination
+  #     nexus = "dayne@10.47.11.85"       # (a name not listed is its own destination)
   module Host
     # FLK_HOST_CONFIG (tests) swaps the file for this process. Except for
     # `bind`: the port map is one for the whole host, and every flk process
@@ -505,11 +547,29 @@ module Flk
     # (else a test run would move every app's ports; see port_settings).
     HOST_FILE = File.join(ENV["XDG_CONFIG_HOME"] || File.join(Dir.home, ".config"), "flk", "host.toml")
     PATH = ENV["FLK_HOST_CONFIG"] || HOST_FILE
-    KEYS = %w[backup_dir backup_keep address bind backup_copy_to backup_copy_keep backup_copy_warn_days
-              backup_warn_days disk_warn_percent].freeze
-    NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650 }.freeze
+    KEEP_TIERS = %w[backup_keep_daily backup_keep_weekly backup_copy_keep_daily backup_copy_keep_weekly].freeze
+    KEYS = (%w[backup_dir backup_keep address bind backup_copy_to backup_copy_keep backup_copy_warn_days
+               backup_warn_days disk_warn_percent name peers] + KEEP_TIERS).freeze
+    NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650 }.merge(KEEP_TIERS.to_h { [_1, 0..3650] }).freeze
+    # What each setting holds: string, number (a whole one), list (one
+    # string, or several: KEY=A,B) or table. `flk config set` writes all
+    # but tables, which are edited in the file. Tools build their settings
+    # forms from this (flk help --all --json, host_keys).
+    TYPES = { "backup_dir" => "string", "backup_keep" => "number", "address" => "string", "bind" => "list",
+              "backup_copy_to" => "string", "backup_copy_keep" => "number", "backup_copy_warn_days" => "number",
+              "backup_warn_days" => "number", "disk_warn_percent" => "number", "name" => "string", "peers" => "table" }.merge(KEEP_TIERS.to_h { [_1, "number"] }).freeze
+    SETTABLE = KEYS.reject { TYPES[_1] == "table" }.freeze
+    TABLES = (KEYS - SETTABLE).freeze
 
     module_function
+
+    # [{ name, type, settable, min?, max? }] for every known key.
+    def keys_info
+      KEYS.map do |k|
+        h = { "name" => k, "type" => TYPES.fetch(k), "settable" => SETTABLE.include?(k) }
+        (r = NUMBERS[k]) ? h.merge("min" => r.min, "max" => r.max) : h
+      end
+    end
 
     def settings(path = PATH)
       return {} unless File.exist?(path)
@@ -520,6 +580,10 @@ module Flk
         raise Error, "#{path}: address is one address" unless a.size == 1 && a != ["all"]
       end
       h["bind"] = AppConfig.bind_list(h["bind"], "#{path}: bind") if h.key?("bind")
+      raise Error, "#{path}: name is a host name (got '#{h['name']}')" unless h["name"].nil? || h["name"].to_s.match?(Peer::NAME)
+      unless h["peers"].nil? || (h["peers"].is_a?(Hash) && h["peers"].all? { |k, v| k.match?(Peer::NAME) && v.to_s.match?(Peer::NAME) })
+        raise Error, "#{path}: [peers] lists other flk hosts as name = \"ssh destination\""
+      end
       NUMBERS.each do |key, range|
         next if h[key].nil? || (h[key].is_a?(Integer) && range.cover?(h[key]))
         raise Error, "#{path}: #{key} must be a whole number from #{range.min} to #{range.max} (got '#{h[key]}')"

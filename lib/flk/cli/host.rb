@@ -3,7 +3,52 @@ module Flk
   class CLI
     private
 
+    # flk peers: every known peer, asked at once.
+    def cmd_peers(_args, o)
+      mine = Peer.remote_apps
+      names = (Peer.peers.keys + mine.values.map { _1["host"] }).uniq.sort
+      here = { "version" => VERSION, "subnet" => "#{Net::SUBNET}.0/24" }
+      rows = names.map do |n|
+        Thread.new do
+          row = { "name" => n, "dest" => Peer.dest(n), "reachable" => false, "flk_version" => nil, "schema" => nil, "host" => nil,
+                  "subnet" => nil, "same_version" => nil, "same_subnet" => nil,
+                  "apps" => mine.select { |_, v| v["host"] == n }.keys.sort, "why" => nil }
+          begin
+            hi = Peer.hello(n)
+            row.merge!("reachable" => true, "flk_version" => hi["version"], "schema" => hi["schema"], "host" => hi["host"],
+                       "subnet" => hi["subnet"], "same_version" => hi["version"] == here["version"],
+                       "same_subnet" => hi["subnet"] == here["subnet"])
+          rescue Error => e
+            row["why"] = e.message
+          end
+          row
+        end
+      end.map(&:value)
+      if o[:json]
+        puts JSON.pretty_generate(rows)
+      elsif rows.empty?
+        puts "No peers: this host (#{Peer.self_name}) hasn't deployed to another, and #{Host::PATH} lists none under [peers]."
+        puts "Next: flk help remote"
+      else
+        puts "This host: #{Peer.self_name}  flk #{VERSION}  machines on #{here['subnet']}"
+        Util.table(%w[PEER DEST STATE FLK NAME-THERE SUBNET APPS], rows.map do |r|
+          state = r["reachable"] ? Util.green("ok") : Util.red("unreachable")
+          ver = r["flk_version"] ? "#{r['flk_version']}#{' (differs)' if r['same_version'] == false}" : "-"
+          [r["name"], r["dest"], state, ver, r["host"] || "-", r["subnet"] || "-", r["apps"].join(",")]
+        end)
+        rows.reject { _1["reachable"] }.each { warn "  #{_1['name']}: #{_1['why']}" }
+        rows.select { _1["reachable"] && _1["host"] != _1["name"] }.each do |r|
+          puts "  #{r['name']} calls itself '#{r['host']}': that is the name [flk] host needs (or set name = \"#{r['name']}\" in host.toml there)"
+        end
+      end
+      exit 1 if rows.any? { !_1["reachable"] }
+    end
+
     def lifecycle_machines = (@app_name ? [app] : App.all).flat_map(&:machines)
+
+    # The reason for a stop-all or resume: flk's units run them at
+    # shutdown and boot (systemd sets INVOCATION_ID), people by hand.
+    def host_or(by_hand) = ENV["INVOCATION_ID"].to_s.empty? ? by_hand : "host"
 
     def cmd_resume(_args, _o)
       todo = lifecycle_machines.select { _1.desired_state == "started" && !_1.running? }
@@ -11,7 +56,7 @@ module Flk
       return puts("Nothing to resume") if todo.empty?
       puts "==> Resuming #{todo.size} machine#{'s' if todo.size > 1}"
       failed = todo.reject do |m|
-        boot(m, "#{m.app.name}: #{m.id} [#{m.name}] resumed")
+        Events.because(host_or("resume")) { boot(m, "#{m.app.name}: #{m.id} [#{m.name}] resumed") }
         true
       rescue AlreadyRunning # a restart policy's revive got there first (at boot)
         puts "  #{Util.green('✔')} #{m.app.name}: #{m.id} [#{m.name}] already running"
@@ -32,7 +77,7 @@ module Flk
       puts "==> Stopping #{todo.size} machine#{'s' if todo.size > 1} (flk resume brings them back)"
       todo.map do |m|
         Thread.new do
-          VM.stop(m, keep_desired: true, sync_ports: false)
+          Events.because(host_or("stop-all")) { VM.stop(m, keep_desired: true, sync_ports: false) }
           puts "  #{m.app.name}: #{m.id} [#{m.name}] stopped"
         rescue StandardError => e
           warn "  #{m.app.name}: #{m.id} [#{m.name}]: #{e.message}"

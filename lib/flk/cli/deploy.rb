@@ -36,7 +36,7 @@ module Flk
       end
     end
 
-    def default_toml(name, o)
+    def default_toml(name, o, host: nil)
       build = o[:image] ? "image = #{o[:image].to_s.dump}" : 'dockerfile = "Dockerfile"'
       <<~TOML
         # flk.toml: local Firecracker app config (fly.toml-compatible subset)
@@ -62,7 +62,8 @@ module Flk
         # [[restart]]
         #   policy = "on-failure"  # default: restart after a crash; "always" or "never"
 
-        # [flk]
+        #{host ? '[flk]' : '# [flk]'}
+        #{host ? "  host = #{host.dump}          # the flk host this app runs on (flk help remote)" : '#   host = "nexus"         # run it on another flk host (flk help remote)'}
         #   http_port = 8080       # also serve internal_port on host port 8080 (LAN too)
       TOML
     end
@@ -72,10 +73,68 @@ module Flk
       if @app_name && @app_name != cfg.app
         raise Error, "-a #{@app_name} doesn't match app '#{cfg.app}' in #{File.basename(cfg.path)}"
       end
+      # a deploy sent here from another host: its hooks ran there
+      return deploy_here(cfg, o) if ENV["FLK_ORIGIN"]
+      a = App.new(cfg.app)
+      with_local_deploy_hooks(cfg, cfg.app, Peer.self_name, skip: o[:no_local_hooks],
+                                                            release: -> { a.exists? ? a.current_release&.dig("version") : nil }) do
+        deploy_here(cfg, o)
+        true
+      end
+    end
+
+    # [deploy] local_before and local_after: commands of the place the
+    # deploy was typed at, around the whole of it, wherever the app runs
+    # (m.gamebus BUGS.flk.md #5: tell a hub on this host that a planned
+    # stop is coming, and that it is over). Run in the config's directory
+    # with FLK_APP, FLK_DEPLOY_HOST (where the app runs) and FLK_RELEASE
+    # (the app's current release at that moment: the old one before, and
+    # after a deploy that failed).
+    #
+    # local_before failing stops the deploy before anything is sent, built
+    # or changed. local_after runs whenever local_before passed, however
+    # the deploy ended (an error, Ctrl-C, TERM), with FLK_DEPLOY_RESULT =
+    # succeeded or failed; its own failure is a warning. The block is the
+    # deploy: false means it failed. A flk that is killed outright (KILL,
+    # a host that loses power) runs nothing.
+    def with_local_deploy_hooks(cfg, app_name, host, skip:, release:)
+      before, after = cfg.local_before, cfg.local_after
+      return yield unless before || after
+      if skip
+        puts Util.yellow("Skipping [deploy] local_before and local_after (--no-local-hooks)")
+        return yield
+      end
+      env = lambda do
+        { "FLK_APP" => app_name, "FLK_DEPLOY_HOST" => host, "FLK_RELEASE" => (release.call rescue nil).to_s }
+      end
+      begin
+        deploy_hook!("local_before", before, cfg, env.call)
+      rescue Error => e
+        raise Error, "#{e.message}\nThe deploy didn't start: nothing was sent, built or changed."
+      end
+      result = "failed"
+      begin
+        ok = yield
+        result = "succeeded" unless ok == false
+        ok
+      ensure
+        begin
+          deploy_hook!("local_after", after, cfg, env.call.merge("FLK_DEPLOY_RESULT" => result))
+        rescue Error => e
+          warn Util.yellow("⚠ #{e.message} (the deploy itself #{result})")
+        end
+      end
+    end
+
+    HOOK_TITLES = { "preflight" => "Preflight", "before_roll" => "Before the roll",
+                    "local_before" => "Before the deploy, here", "local_after" => "After the deploy, here" }.freeze
+
+    def deploy_here(cfg, o)
       a = App.new(cfg.app)
       a.create! unless a.exists?
       config_warnings(cfg)
       mconfig = cfg.machine_config
+      origin = note_origin(cfg)
 
       deploy_capacity!(a, mconfig) # before the slow build
       version = (a.meta["releases"].last&.dig("version") || 0) + 1
@@ -91,6 +150,12 @@ module Flk
       stage = "build"
       begin
         rel = Image.build(a, cfg, version, image_override: o[:image])
+        stage = "before_roll"
+        if o[:no_before_roll]
+          puts Util.yellow("Skipping [deploy] before_roll (--no-before-roll)") if cfg.before_roll
+        else
+          deploy_hook!("before_roll", cfg.before_roll, cfg, "FLK_APP" => a.name, "FLK_RELEASE" => version.to_s, "FLK_IMAGE" => rel["tag"])
+        end
         stage = "deploy"
         Util.with_lock do
           machines = deploy_capacity!(a, mconfig) # again: things may have changed during the build
@@ -98,20 +163,24 @@ module Flk
           # failed precondition never leaves a release with nothing on it.
           meta = a.meta
           rel["kernel"] = Kernel.info # the guest kernel its machines are about to boot
+          rel["origin"] = origin if origin # sent here from another host (Peer)
           meta["releases"] << rel
           meta["config_path"] = File.expand_path(cfg.path)
           a.save_meta(meta)
           recorded = rolling = true
-          roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre)
+          Events.because("deploy") { roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre) }
         end
       rescue Error => e
         raise if rolling
         stopped_before_machines!(a, stage, e)
-      rescue Interrupt
+      rescue SignalException # Ctrl-C, or TERM: the terminal or the flk that sent this deploy here went away
         warn "\nInterrupted: #{stage} stopped; machines unchanged (#{unchanged_note(a)})" unless rolling
         raise
       ensure
         unless recorded
+          # stopped by before_roll: the image stays, as the app's flk build,
+          # so the next deploy's build is podman's cache
+          Image.keep_as_trial(a.name, "v#{version}") if stage == "before_roll"
           FileUtils.rm_f(File.join(a.dir, "images", "v#{version}.ext4"))
           Image.untag(a.name) { _1 == "v#{version}" }
         end
@@ -192,10 +261,23 @@ module Flk
     # before any backup or build (env FLK_APP, FLK_RELEASE = the version
     # this deploy will make). A non-zero exit stops the deploy.
     def preflight!(a, cfg, version)
-      cmd = cfg.preflight or return
-      puts "==> Preflight: #{cmd}"
+      deploy_hook!("preflight", cfg.preflight, cfg, "FLK_APP" => a.name, "FLK_RELEASE" => version.to_s)
+    rescue Error => e
+      stopped_before_machines!(a, "preflight", e)
+    end
+
+    # [deploy] before_roll: the same, run once the image is built and just
+    # before the first machine is touched (env also FLK_IMAGE, the new
+    # image's tag). For what must hold at that moment and may have changed
+    # during a long build: players on a game server
+    # (../spaceengineers.flk BUGS.flk.md #3). Not under flk's lock, so the
+    # command can ask flk (status, exec).
+    #
+    # Runs a [deploy] hook; raises with its last line when it fails.
+    def deploy_hook!(key, cmd, cfg, env)
+      return unless cmd
+      puts "==> #{HOOK_TITLES.fetch(key)}: #{cmd}"
       last = nil
-      env = { "FLK_APP" => a.name, "FLK_RELEASE" => version.to_s }
       st = Open3.popen2e(env, "sh", "-c", cmd, chdir: cfg.dir, in: File::NULL) do |_i, out, t|
         out.each_line do |l|
           l = l.scrub.chomp
@@ -203,10 +285,13 @@ module Flk
           last = l.strip unless l.strip.empty?
         end
         t.value
+      rescue SignalException
+        Util.stop_child(t)
+        raise
       end
       return if st.success?
       code = st.exitstatus ? "exit #{st.exitstatus}" : "signal #{st.termsig}"
-      stopped_before_machines!(a, "preflight", Error.new("preflight failed (#{code})#{": #{last}" if last}"))
+      raise Error, "#{key} failed (#{code})#{": #{last}" if last}"
     end
 
     def stopped_before_machines!(a, stage, cause)
@@ -220,9 +305,12 @@ module Flk
       Events.emit("deploy.failed", app: a.name, release: a.current_release&.dig("version"),
                                    detail: "#{stage} failed; machines unchanged (#{note}): #{why}",
                                    log: cause.respond_to?(:log) ? cause.log : nil)
-      fix = stage == "build" ? "flk deploy (after fixing the build)" : "flk deploy (after fixing that)"
-      steps = [fix, ("flk deploy --no-preflight (skip the check)" if stage == "preflight"), "flk status"].compact
-      raise Error.new("#{stage} failed; machines unchanged (#{note})", next_steps: steps)
+      fix = { "build" => "flk deploy (after fixing the build)",
+              "before_roll" => "flk deploy (when the check passes; the build is cached)" }[stage] || "flk deploy (after fixing that)"
+      skip = { "preflight" => "flk deploy --no-preflight (skip the check)",
+               "before_roll" => "flk deploy --no-before-roll (skip the check)" }[stage]
+      built = stage == "before_roll" ? "; the image was built and is kept for the next deploy" : ""
+      raise Error.new("#{stage} failed; machines unchanged (#{note})#{built}", next_steps: [fix, skip, "flk status"].compact)
     end
 
     def unchanged_note(a)
@@ -264,7 +352,7 @@ module Flk
       plan = cfg ? cfg.backup : DEFAULT_BACKUP
       return nil unless plan["before_deploy"] || force
       return nil if a.volumes.none? { _1["attached_machine"] }
-      { root: Backup.root!(nil), plan: plan, keep: Backup.keep(plan["keep"]), hook_dir: cfg&.dir || Dir.pwd }
+      { root: Backup.root!(nil), plan: plan, keep: Backup.keep(plan), hook_dir: cfg&.dir || Dir.pwd }
     end
 
     # Backs up the volumes attached to m (stopped) for a roll to rel;
@@ -294,10 +382,11 @@ module Flk
       taken.each do |t|
         v = a.volumes.find { _1["id"] == t["volume_id"] } or next
         begin
-          copy_one(a, v, pre[:root], dest, t["file"], Backup.copy_keep(nil))
+          copy_one(a, v, pre[:root], dest, t["file"], Backup.copy_keep)
         rescue Error => e
           warn Util.yellow("  ⚠ #{e.message}; the backup itself is fine (again: flk volumes copy #{v['name']} --backup #{t['file']})")
-          Events.emit("backup.copy_failed", app: a.name, machine: t["machine"], detail: "#{v['name']}: #{e.message}")
+          Events.emit("backup.copy_failed", app: a.name, machine: t["machine"], detail: "#{v['name']}: #{e.message}",
+                                            fields: { "volume" => v["name"], "file" => t["file"], "to" => dest })
         end
       end
     rescue Error => e
@@ -330,6 +419,14 @@ module Flk
       Events.emit("deploy.succeeded", app: a.name, release: rel["version"], detail: what)
     rescue Error => e
       Events.emit("deploy.failed", app: a.name, release: rel["version"], detail: e.message)
+      raise
+    rescue SignalException => e
+      # stopped part-way (Ctrl-C, TERM): say so, for whoever waits for the
+      # end of a deploy.started. Nothing is put back.
+      left = a.machines.map { "#{_1.id} #{_1.running? ? 'running' : 'stopped'} on v#{_1.release}" }.join(", ")
+      warn "\nInterrupted during the roll: #{left}. See flk status; flk deploy runs it again"
+      Events.emit("deploy.failed", app: a.name, release: rel["version"],
+                                   detail: "interrupted during the roll (#{e.message}); machines left as they were: #{left}")
       raise
     end
 
@@ -405,7 +502,9 @@ module Flk
     # Back to the release and config a machine had before an update.
     # With volumes ({ volume_id => backup path }, from before_deploy), the
     # volumes go back too.
-    def rollback_machine(m, before, volumes: {})
+    def rollback_machine(m, before, volumes: {}) = Events.because("rollback") { rollback_machine!(m, before, volumes) }
+
+    def rollback_machine!(m, before, volumes)
       old = m.app.release(before["release"])
       unless old && File.exist?(old["path"].to_s)
         warn Util.yellow("  can't put #{m.id} back: v#{before['release']}'s image is gone")

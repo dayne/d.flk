@@ -25,7 +25,70 @@ module Flk
       dir
     end
 
-    def keep(opt) = Integer(opt || Host.settings["backup_keep"] || DEFAULT_KEEP)
+    # How many backups of a volume stay: the newest `last`, and beside
+    # them the newest good one of each of the last `daily` days and
+    # `weekly` weeks that have one (the host's days; weeks from Monday).
+    # A day or week without a backup uses no slot.
+    Keep = Struct.new(:last, :daily, :weekly) do
+      def tiers? = daily.positive? || weekly.positive?
+
+      # The most backups this can hold (the newest is in every tier).
+      def most = last + [daily - 1, 0].max + [weekly - 1, 0].max
+
+      def to_s
+        return last.to_s unless tiers?
+        ["the last #{last}", ("one a day for #{daily} day#{'s' if daily > 1}" if daily.positive?),
+         ("one a week for #{weekly} week#{'s' if weekly > 1}" if weekly.positive?)].compact.join(", ")
+      end
+    end
+    TIERS = { "daily" => "%Y-%m-%d", "weekly" => "%G-%V" }.freeze
+
+    # For backups here: options, then [flk.backup], then the host's
+    # settings, each number by itself.
+    def keep(plan = nil, o = {})
+      plan ||= {}
+      h = Host.settings
+      policy(o[:keep] || plan["keep"] || h["backup_keep"] || DEFAULT_KEEP,
+             o[:keep_daily] || plan["keep_daily"] || h["backup_keep_daily"] || 0,
+             o[:keep_weekly] || plan["keep_weekly"] || h["backup_keep_weekly"] || 0)
+    end
+
+    def policy(last, daily, weekly)
+      k = Keep.new(Integer(last), Integer(daily), Integer(weekly))
+      raise Error, "keep must be at least 1" if k.last < 1
+      raise Error, "keep_daily and keep_weekly can't be less than 0" if k.daily.negative? || k.weekly.negative?
+      k
+    end
+
+    def stamp_time(s) = Time.strptime(s, "%Y%m%dT%H%M%S%z")
+
+    # Which of these backups stay under `keep`, and as what:
+    # { file name => ["last", "daily", "weekly"] (those that apply) }.
+    # names: backup file names in any order; bad: the ones no tier should
+    # count on (a failed check); coming: also count a backup made now,
+    # under the name :coming.
+    def kept(names, keep, bad: [], coming: false)
+      all = names.map { [_1, stamp_time(NAME_RE.match(_1)[:stamp])] }.sort_by(&:last).reverse
+      all.unshift([:coming, Time.now]) if coming
+      as = Hash.new { |h, k| h[k] = [] }
+      all.first(keep.last).each { as[_1[0]] << "last" }
+      TIERS.each do |tier, slot|
+        seen = []
+        all.each do |name, t|
+          next if bad.include?(name) || seen.include?(s = t.localtime.strftime(slot))
+          break if seen.size >= keep.public_send(tier)
+          seen << s
+          as[name] << tier
+        end
+      end
+      as
+    end
+
+    # The backups of these (as list gives them) that `keep` lets go.
+    def going(backups, keep, coming: false)
+      stay = kept(backups.map { _1["file"] }, keep, bad: backups.reject { good?(_1) }.map { _1["file"] }, coming: coming)
+      backups.reject { stay.key?(_1["file"]) }
+    end
 
     def dir_for(root, app, vol) = File.join(root, app, vol["name"])
 
@@ -43,7 +106,7 @@ module Flk
       end.sort_by { _1["file"] }.reverse
     end
 
-    def stamp_iso(s) = Time.strptime(s, STAMP).utc.iso8601
+    def stamp_iso(s) = stamp_time(s).utc.iso8601
 
     # A named backup ("latest", a file name, or its time stamp).
     def find!(root, app, vol, ref)
@@ -73,10 +136,10 @@ module Flk
     end
 
     # Space for a new backup of src, before copying. When it doesn't fit
-    # but would once the backups this one pushes past `keep` are gone,
-    # those go first (only with keep >= 2, so one older backup always
-    # stays). Returns { pruned: [files], steady:, available: } where
-    # steady is roughly what `keep` backups of this volume will take and
+    # but would once the backups this one pushes out of `keep` are gone,
+    # those go first (only when an older backup stays). Returns
+    # { pruned: [files], steady:, available: } where steady is roughly
+    # what the backups `keep` holds of this volume will take and
     # available what they can have (free space plus the existing ones).
     def make_room!(src, root, app, vol, keep)
       dir = dir_for(root, app, vol)
@@ -85,16 +148,16 @@ module Flk
       free = free_bytes(dir)
       pruned = []
       unless room?(need, free)
-        going = have.drop(keep - 1)
-        if keep >= 2 && going.any? && room?(need, free + going.sum { _1["bytes_used"] })
-          pruned = prune(root, app, vol, keep - 1)
+        out = going(have, keep, coming: true)
+        if out.any? && out.size < have.size && room?(need, free + out.sum { _1["bytes_used"] })
+          pruned = prune(root, app, vol, keep, coming: true)
           free = free_bytes(dir)
         else
           raise Error, "not enough space in #{dir}: the copy needs about #{gb(need)}, #{gb(free)} is free" \
                        "#{" (#{have.size} older backups there take #{gb(have.sum { _1['bytes_used'] })}; fewer with --keep)" if have.any?}"
         end
       end
-      { pruned: pruned, steady: need * keep, available: free + list(root, app, vol).sum { _1["bytes_used"] } }
+      { pruned: pruned, steady: need * keep.most, available: free + list(root, app, vol).sum { _1["bytes_used"] } }
     end
 
     # Copy to a .partial file, renamed into place only when complete, so a
@@ -272,22 +335,29 @@ module Flk
 
     # [ok, combined output]
     def run_hook(cmd, dir, env)
+      code, out = run_hook_status(cmd, dir, env)
+      [code == 0, out]
+    end
+
+    # [exit status (nil: timed out or killed), combined output]
+    def run_hook_status(cmd, dir, env)
       out = +""
       Open3.popen2e(env, "sh", "-c", cmd, chdir: dir, in: File::NULL) do |_i, oe, th|
         reader = Thread.new { oe.each_line { out << _1 } }
         unless Util.wait_for(HOOK_TIMEOUT, 0.1) { !th.alive? }
           VM.kill(th.pid, "KILL")
           reader.join(1)
-          return [false, "#{out}timed out after #{HOOK_TIMEOUT}s"]
+          return [nil, "#{out}timed out after #{HOOK_TIMEOUT}s"]
         end
         reader.join
-        [th.value.success?, out]
+        [th.value.exitstatus, out]
       end
     end
 
-    # Deletes all but the newest `keep` backups; returns the deleted files.
-    def prune(root, app, vol, keep)
-      list(root, app, vol).drop(keep).each do |b|
+    # Deletes the backups `keep` lets go (coming: as if one were made
+    # now); returns the deleted files.
+    def prune(root, app, vol, keep, coming: false)
+      going(list(root, app, vol), keep, coming: coming).each do |b|
         FileUtils.rm_f(%w[.ext4 .json .fsck.log .verify.log].map { b["path"].sub(/\.ext4\z/, _1) })
       end.map { _1["file"] }
     end
@@ -310,7 +380,14 @@ module Flk
       dir
     end
 
-    def copy_keep(opt) = Integer(opt || Host.settings["backup_copy_keep"] || Host.settings["backup_keep"] || DEFAULT_KEEP)
+    # For copies at backup_copy_to: options, then backup_copy_keep*, then
+    # what the host keeps here.
+    def copy_keep(o = {})
+      h = Host.settings
+      policy(o[:keep] || h["backup_copy_keep"] || h["backup_keep"] || DEFAULT_KEEP,
+             o[:keep_daily] || h["backup_copy_keep_daily"] || h["backup_keep_daily"] || 0,
+             o[:keep_weekly] || h["backup_copy_keep_weekly"] || h["backup_keep_weekly"] || 0)
+    end
 
     RSYNC_SSH = "ssh -o BatchMode=yes -o ConnectTimeout=20"
 
@@ -332,7 +409,7 @@ module Flk
     end
 
     # Sends backup b of app/vol to dest (unless it's there already), then
-    # keeps the newest `keep` there. Records the result in b's .json
+    # prunes there by `keep`. Records the result in b's .json
     # ("copies": one entry per destination) and returns that entry.
     def send_copy(b, dest, app, vol, keep:)
       t0 = Time.now
@@ -350,7 +427,8 @@ module Flk
           copy(b["path"], File.join(d, b["file"]))
           FileUtils.cp(b["path"].sub(/\.ext4\z/, ".json"), File.join(d, b["file"].sub(/\.ext4\z/, ".json")))
         end
-        pruned = prune_copies(dest, app, vol, keep)
+        bad = list(File.dirname(File.dirname(File.dirname(b["path"]))), app, { "name" => vol }).reject { good?(_1) }.map { _1["file"] }
+        pruned = prune_copies(dest, app, vol, keep, bad: bad)
         entry.merge!("ok" => true, "pruned" => pruned)
         forget_copies(File.dirname(b["path"]), dest, (have.keys | [b["file"]]) - pruned)
       rescue Error, SystemCallError => e
@@ -372,9 +450,11 @@ module Flk
       raise Error, "rsync to #{dest} failed: #{out.lines.last(3).join.strip}" unless st.success?
     end
 
-    # Deletes all but the newest `keep` backups at dest; returns their names.
-    def prune_copies(dest, app, vol, keep)
-      old = copies_at(dest, app, vol).keys.sort.reverse.drop(keep)
+    # Deletes the backups at dest that `keep` lets go; returns their names.
+    # bad: names no tier should count on (known from the records here).
+    def prune_copies(dest, app, vol, keep, bad: [])
+      there = copies_at(dest, app, vol).keys
+      old = (there - kept(there, keep, bad: bad).keys).sort.reverse
       return [] if old.empty?
       names = old.flat_map { |f| %w[.ext4 .json .fsck.log .verify.log].map { f.sub(/\.ext4\z/, _1) } }
       if remote?(dest)
@@ -402,6 +482,23 @@ module Flk
         next unless copies.any? { _1["to"] == dest && _1["ok"] && !_1["pruned_at"] }
         update_meta(path, "copies" => copies.map { _1["to"] == dest && _1["ok"] && !_1["pruned_at"] ? _1.merge("pruned_at" => Util.now) : _1 })
       end
+    end
+
+    # Usable to restore from: the copy has no errors and no check of it failed.
+    def good?(b) = b["check"] != "errors" && !%w[errors hook_failed].include?(b["verify"])
+
+    def time_of(s) = (Time.parse(s.to_s) rescue nil)
+
+    # When these backups were last known to be up to date: the newest was
+    # made, or a later `backup --if-changed` found nothing new since it
+    # ("checked_at"). Time or nil.
+    def fresh_at(backups) = backups.flat_map { [time_of(_1["created_at"]), time_of(_1["checked_at"])] }.compact.max
+
+    # The same for the copies at dest: the newest copy was made, or a
+    # backup that has a copy there was found still current.
+    def copy_fresh_at(backups, dest)
+      here = backups.select { |b| Array(b["copies"]).any? { _1["ok"] && !_1["pruned_at"] && _1["to"] == dest } }
+      [newest_copy(backups, dest), *here.map { time_of(_1["checked_at"]) }].compact.max
     end
 
     # The newest successful copy to dest of any of these backups that's still

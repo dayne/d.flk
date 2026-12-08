@@ -26,22 +26,101 @@ module Flk
         raise Error, "--mode must be stop, live or pause" unless AppConfig::BACKUP_MODES.include?(o[:mode])
         plan = plan.merge("mode" => o[:mode])
       end
-      keep = Backup.keep(o[:keep] || plan["keep"])
-      raise Error, "--keep must be at least 1" if keep < 1
+      keep = Backup.keep(plan, o)
+      return if o[:if_changed] && backup_skipped?(a, vols, root, plan, cfg&.dir || Dir.pwd, copy: !o[:no_copy])
       failed = vols.reject do |v|
         backup_one(a, v, root, plan, keep, cfg&.dir || Dir.pwd, check: !o[:no_check])
         if (dest = Host.settings["backup_copy_to"]) && !o[:no_copy]
-          copy_one(a, v, root, Backup.copy_dest!(dest), nil, Backup.copy_keep(nil))
+          copy_one(a, v, root, Backup.copy_dest!(dest), nil, Backup.copy_keep)
         end
         true
       rescue Error => e
         warn Util.red("  ✘ #{v['name']}: #{e.message}")
         Events.emit(e.message.start_with?("copy to ") ? "backup.copy_failed" : "backup.failed",
-                    app: a.name, machine: v["attached_machine"], detail: "#{v['name']}: #{e.message}")
+                    app: a.name, machine: v["attached_machine"], detail: "#{v['name']}: #{e.message}",
+                    fields: { "volume" => v["name"], "step" => backup_step(e.message) })
         false
       end
       raise Error, "#{failed.size} of #{vols.size} volume backups failed (see above)" if failed.any?
       next_step("flk volumes backups#{" --to #{o[:to]}" if o[:to]}")
+    end
+
+    # Where a backup failed, for the event: space (no room for it), hook (a
+    # pre or post hook), verify (the copy was made and failed its check),
+    # copy_to (made, but not copied to backup_copy_to), copy (the rest).
+    def backup_step(msg)
+      case msg
+      when /\Acopy to / then "copy_to"
+      when /verify hook/ then "verify"
+      when /\A(pre|post) hook/ then "hook"
+      when /not enough space/ then "space"
+      else "copy"
+      end
+    end
+
+    SKIP_CODE = 10 # the [flk.backup] changed hook's "nothing new"
+
+    # backup --if-changed: is there nothing new in any of these volumes
+    # since its newest good backup? Then no backup is made: each of those
+    # backups gets "checked_at" (the host's backup-age checks count from
+    # it, so a quiet week doesn't warn but a dead job does), a
+    # backup.skipped event goes out, and a copy to backup_copy_to that is
+    # missing is made. All volumes or none: one run stops the machine once.
+    #
+    # Nothing new means, per volume: no machine is running on it and its
+    # image hasn't been written since that backup; or the app's own test
+    # ([flk.backup] changed) exits SKIP_CODE. Any other exit, a failing or
+    # hanging hook, or a volume with no good backup yet: back up.
+    def backup_skipped?(a, vols, root, plan, hook_dir, copy:)
+      newest = vols.to_h { |v| [v["id"], Backup.list(root, a.name, v).find { Backup.good?(_1) }] }
+      if (v = vols.find { newest[_1["id"]].nil? })
+        puts "  #{v['name']} has no good backup yet: backing up"
+        return false
+      end
+      why = {}
+      ask = vols.reject do |v|
+        made = Backup.time_of(newest[v["id"]]["created_at"])
+        idle = volume_user(a, v).nil? && File.exist?(v["path"]) && made && File.mtime(v["path"]) <= made
+        why[v["id"]] = "no machine running, and the volume wasn't written since" if idle
+        idle
+      end
+      if ask.any?
+        cmd = plan["changed"] or return false
+        oldest = ask.map { Backup.time_of(newest[_1["id"]]["created_at"]) }.compact.min
+        puts "==> Anything new? #{cmd}"
+        code, out = Backup.run_hook_status(cmd, hook_dir, { "FLK_APP" => a.name, "FLK_VOLUMES" => ask.map { _1["name"] }.join(" "),
+                                                            "FLK_NEWEST_BACKUP" => oldest.utc.iso8601,
+                                                            "FLK_NEWEST_BACKUP_EPOCH" => oldest.to_i.to_s })
+        out.each_line { puts "    #{_1.scrub.chomp}" }
+        unless code == SKIP_CODE
+          puts "  #{code.nil? ? 'the hook timed out' : "exit #{code}"}: backing up" \
+               "#{" (only exit #{SKIP_CODE} skips)" unless code&.zero?}"
+          return false
+        end
+        said = out.scrub.lines.map(&:strip).reject(&:empty?).last
+        ask.each { why[_1["id"]] = said ? "changed hook: #{said}" : "the changed hook said so" }
+      end
+      dest = (d = Host.settings["backup_copy_to"]) && copy ? Backup.copy_dest!(d) : nil
+      failed = vols.reject do |v|
+        b = newest[v["id"]]
+        Backup.update_meta(b["path"], "checked_at" => Util.now, "checked_detail" => why[v["id"]])
+        puts "==> #{a.name}/#{v['name']}: nothing new since #{b['file']} (#{why[v['id']]}); no backup made"
+        Events.emit("backup.skipped", app: a.name, machine: v["attached_machine"],
+                                      detail: "#{v['name']}: nothing new since #{b['file']} (#{why[v['id']]})",
+                                      fields: { "volume" => v["name"], "file" => b["file"], "why" => why[v["id"]] })
+        if dest && Array(b["copies"]).none? { _1["ok"] && !_1["pruned_at"] && _1["to"] == dest }
+          copy_one(a, v, root, dest, b["file"], Backup.copy_keep)
+        end
+        true
+      rescue Error => e
+        warn Util.red("  ✘ #{v['name']}: #{e.message}")
+        Events.emit("backup.copy_failed", app: a.name, machine: v["attached_machine"], detail: "#{v['name']}: #{e.message}",
+                                          fields: { "volume" => v["name"], "to" => dest })
+        false
+      end
+      raise Error, "#{failed.size} of #{vols.size} copies failed (see above)" if failed.any?
+      next_step("flk volumes backups")
+      true
     end
 
     # Returns the backup's path. fast: the machine is stopped for us (a
@@ -58,7 +137,7 @@ module Flk
                          "(#{space[:pruned].join(', ')})")
       end
       if space[:steady] > space[:available]
-        puts Util.yellow("  ⚠ #{keep} backups of #{v['name']} will take about #{Backup.gb(space[:steady])}; " \
+        puts Util.yellow("  ⚠ #{keep.tiers? ? "up to #{keep.most}" : keep} backups of #{v['name']} will take about #{Backup.gb(space[:steady])}; " \
                          "#{root} has room for about #{Backup.gb(space[:available])} (lower keep, or free space)")
       end
       m = volume_user(a, v)
@@ -78,10 +157,12 @@ module Flk
       what = { "stop" => "machine down", "pause" => "machine paused", "live" => "copied live" }[mode]
       puts "  #{Util.green('✔')} #{File.basename(dst)} in #{took.round(1)}s" \
            "#{" (#{what} #{window.round(1)}s)" if what}, fsck: #{state}#{' (journal replayed)' if replayed}"
+      verified = nil
       if plan["verify"] && check && state != "errors"
         res = Backup.verify(Backup.list(root, a.name, v).find { _1["path"] == dst }, hook: plan["verify"], hook_dir: hook_dir,
                             env: { "FLK_APP" => a.name, "FLK_VOLUME" => v["name"],
                                    "FLK_BACKUP_REASON" => extra["reason"] || "backup" })
+        verified = res["verify"]
         puts "  #{res['verify'] == 'clean' ? Util.green('✔') : Util.red('✘')} verify hook: #{res['verify']}"
         if res["verify"] != "clean" && soft_verify
           puts Util.yellow("  ⚠ the verify hook failed (#{res['verify_detail']}), but this machine's release never passed " \
@@ -102,7 +183,10 @@ module Flk
       pruned = Backup.prune(root, a.name, v, keep)
       puts "  pruned #{pruned.size} old backup#{'s' if pruned.size > 1} (keeping #{keep})" if pruned.any?
       Events.emit("backup.succeeded", app: a.name, machine: m&.id, release: m&.release,
-                                      detail: "#{v['name']}: #{File.basename(dst)}, mode #{mode}, fsck #{state}, #{took.round(1)}s")
+                                      detail: "#{v['name']}: #{File.basename(dst)}, mode #{mode}, fsck #{state}, #{took.round(1)}s",
+                                      fields: { "volume" => v["name"], "file" => File.basename(dst), "mode" => mode, "fsck" => state,
+                                                "verify" => verified, "secs" => took.round(1), "bytes" => Backup.used_bytes(dst),
+                                                "reason" => extra["reason"] || "backup" })
       dst
     end
 
@@ -122,12 +206,12 @@ module Flk
         when "stop"
           File.write(m.path("backup"), Process.pid.to_s)
           begin
-            VM.stop(m, keep_desired: true, sync_ports: false)
+            Events.because("backup") { VM.stop(m, keep_desired: true, sync_ports: false) }
             Backup.copy(src, dst, idle: false) # the machine is down: be quick
           ensure
             FileUtils.rm_f(m.path("backup"))
             window = Time.now - t
-            boot(m, "Machine #{m.id} [#{m.name}] started again after the backup")
+            Events.because("backup") { boot(m, "Machine #{m.id} [#{m.name}] started again after the backup") }
           end
         when "pause"
           VM.pause(m)
@@ -181,8 +265,7 @@ module Flk
       a = app
       root = Backup.root!(o[:to])
       dest = Backup.copy_dest!(o[:dest] || Host.settings["backup_copy_to"])
-      keep = Backup.copy_keep(o[:keep])
-      raise Error, "--keep must be at least 1" if keep < 1
+      keep = Backup.copy_keep(o)
       vols = backup_volumes(a, args)
       raise Error, "#{a.name} has no volumes" if vols.empty?
       failed = vols.reject do |v|
@@ -190,7 +273,7 @@ module Flk
         true
       rescue Error => e
         warn Util.red("  ✘ #{v['name']}: #{e.message}")
-        Events.emit("backup.copy_failed", app: a.name, detail: "#{v['name']}: #{e.message}")
+        Events.emit("backup.copy_failed", app: a.name, detail: "#{v['name']}: #{e.message}", fields: { "volume" => v["name"], "to" => dest })
         false
       end
       raise Error, "#{failed.size} of #{vols.size} copies failed (see above)" if failed.any?
@@ -202,7 +285,8 @@ module Flk
       print "==> copy #{v['name']}/#{b['file']} to #{dest} "
       e = Backup.send_copy(b, dest, a.name, v["name"], keep: keep)
       raise Error, "copy to #{dest} failed: #{e['error']}" unless e["ok"]
-      Events.emit("backup.copied", app: a.name, detail: "#{v['name']}: #{b['file']} to #{dest}#{' (already there)' if e['already']}")
+      Events.emit("backup.copied", app: a.name, detail: "#{v['name']}: #{b['file']} to #{dest}#{' (already there)' if e['already']}",
+                                   fields: { "volume" => v["name"], "file" => b["file"], "to" => dest, "secs" => e["seconds"] })
       puts "#{Util.green('✔')} #{e['already'] ? 'already there' : "#{e['seconds']}s"}" \
            "#{"; pruned #{e['pruned'].size} old cop#{e['pruned'].size == 1 ? 'y' : 'ies'} there (keeping #{keep})" if e['pruned'].any?}"
     rescue Error
@@ -213,14 +297,21 @@ module Flk
     def volumes_backups(args, o)
       a = app
       root = Backup.root!(o[:to])
-      rows = backup_volumes(a, args).flat_map { |v| Backup.list(root, a.name, v).map { _1.merge("volume" => v["name"]) } }
+      keep = Backup.keep((config_for(a.name)&.backup rescue nil))
+      rows = backup_volumes(a, args).flat_map do |v|
+        bs = Backup.list(root, a.name, v)
+        as = Backup.kept(bs.map { _1["file"] }, keep, bad: bs.reject { |b| Backup.good?(b) }.map { _1["file"] })
+        bs.map { _1.merge("volume" => v["name"], "kept_as" => as.fetch(_1["file"], [])) }
+      end
       return puts(JSON.pretty_generate(rows)) if o[:json]
       return puts("No backups of #{a.name} in #{root}") if rows.empty?
-      Util.table(%w[VOLUME BACKUP CREATED USED MODE CHECK VERIFIED COPIES],
-                 rows.map { [_1["volume"], _1["file"], Util.ago(_1["created_at"]), Backup.gb(_1["bytes_used"]),
+      kept = keep.tiers? ? ["KEPT AS"] : [] # with only a count, the list's order says it
+      Util.table(%w[VOLUME BACKUP CREATED USED MODE CHECK VERIFIED COPIES] + kept,
+                 rows.map { [_1["volume"], _1["file"], Util.ago(_1["created_at"]) + (_1["checked_at"] ? " (current #{Util.ago(_1['checked_at'])})" : ""), Backup.gb(_1["bytes_used"]),
                              _1["mode"] || "-", _1["check"] || "-",
                              _1["verified_at"] ? "#{_1['verify']} #{Util.ago(_1['verified_at'])}" : "-",
-                             Array(_1["copies"]).reject { |c| c["pruned_at"] }.map { |c| "#{c['ok'] ? '' : 'FAILED '}#{c['to']}" }.join(", ").then { |s| s.empty? ? "-" : s }] })
+                             Array(_1["copies"]).reject { |c| c["pruned_at"] }.map { |c| "#{c['ok'] ? '' : 'FAILED '}#{c['to']}" }.join(", ").then { |s| s.empty? ? "-" : s },
+                             *(kept.any? ? [_1["kept_as"].empty? ? "goes at the next backup" : _1["kept_as"].join(", ")] : [])] })
     end
 
     def volumes_verify(args, o)
@@ -259,9 +350,10 @@ module Flk
       { "name" => ref }
     end
 
-    # A backup into a new, unattached volume, with nothing stopped.
-    def restore_as(a, v, b, o)
-      name = volume_name!(o[:as])
+    # A backup into a new, unattached volume, with nothing stopped. from:
+    # the app whose backup it is, when that isn't a (--from-app).
+    def restore_as(a, v, b, o, from: nil)
+      name = volume_name!(o[:as] || v["name"])
       id = "vol_#{SecureRandom.hex(8)}"
       path = o[:path] ? external_path!(o[:path]) : File.join(a.dir, "volumes", "#{id}.ext4")
       raise Error, "#{path} already exists" if File.exist?(path)
@@ -279,19 +371,36 @@ module Flk
       end
       raise Error, "e2fsck found errors it couldn't fix in #{path}" if state == "errors"
       register_volume(a, { "id" => id, "name" => name, "size_gb" => (File.size(path) / 1024.0**3).ceil, "path" => path,
-                           "restored_from" => b["file"] }.merge(o[:path] ? { "external" => true } : {}))
-      puts "Restored #{b['file']} into #{id} (#{name}) in #{(Time.now - t0).round(1)}s#{", at #{path}" if o[:path]}. " \
-           "#{v['name']} wasn't touched."
-      if (config_for(a.name)&.mounts || []).any? { _1["source"] == name }
+                           "restored_from" => b["file"] }.merge(o[:path] ? { "external" => true } : {})
+                                                         .merge(from ? { "restored_from_app" => from.name } : {}))
+      puts "Restored #{b['file']} into #{id} (#{name}) in #{(Time.now - t0).round(1)}s#{", at #{path}" if o[:path]}. " +
+           (from ? "#{from.name} and its #{v['name']} weren't touched." : "#{v['name']} wasn't touched.")
+      source = (config_for(a.name)&.mounts || []).any? { _1["source"] == name }
+      if source
         puts Util.yellow("Note: #{name} is a [[mounts]] source, so the next machine that needs a #{name} volume may attach this one.")
       end
-      next_step("debugfs -R 'ls -l /' #{path}   (look inside)", "flk volumes destroy #{name}   (when done)")
+      return next_step("flk deploy   (a machine takes #{name})", "flk files ls #{name}:/   (look inside)") if from && source
+      next_step(from ? "flk files ls #{name}:/   (look inside)" : "debugfs -R 'ls -l /' #{path}   (look inside)",
+                "flk volumes destroy #{name}   (when done)")
+    end
+
+    # restore --from-app APP: another app's backup becomes a new volume of
+    # this one, inside flk's state, so apps destroy removes it
+    # (../spaceengineers.flk BUGS.flk.md #2: a restore drill in a trial
+    # app needed a file outside flk). APP may be gone; its backups remain.
+    def restore_from_app(a, args, o)
+      raise Error, "--from-app #{o[:from_app]} is this app: leave it out (--as NEW makes a new volume here)" if o[:from_app] == a.name
+      src = App.new(o[:from_app])
+      v = src.exists? ? backup_volume!(src, args[0], allow_gone: true) : { "name" => volume_name!(args[0]) }
+      b = Backup.find!(Backup.root!(o[:to]), src.name, v, args[1])
+      restore_as(a, v, b, o, from: src)
     end
 
     def volumes_restore(args, o)
       raise Error, "restore takes a volume and optionally a backup" unless (1..2).cover?(args.size)
-      raise Error, "--path goes with --as" if o[:path] && !o[:as]
+      raise Error, "--path goes with --as" if o[:path] && !o[:as] && !o[:from_app]
       a = app
+      return restore_from_app(a, args, o) if o[:from_app]
       v = backup_volume!(a, args[0], allow_gone: o[:as])
       b = Backup.find!(Backup.root!(o[:to]), a.name, v, args[1])
       return restore_as(a, v, b, o) if o[:as]

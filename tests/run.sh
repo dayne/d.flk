@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # tests/run.sh: end-to-end checks that flk still works after you hack on it.
 #
-#   tests/run.sh                  all tiers (vm tier only if the host is ready)
+#   tests/run.sh                  all tiers (vm and install only if the host is ready)
 #   tests/run.sh --fast           config/parsing tests only; no VMs, no root
+#   tests/run.sh --no-install     fast and vm: all but the install tier (a whole
+#                                 distro VM per file, minutes each, needs the network)
+#   tests/run.sh --vm | --install only that tier
 #   tests/run.sh hello mcshadow   only case files / tests matching these words
 #   tests/run.sh --keep           leave test apps behind for poking at
 #   tests/run.sh --clean          destroy leftover flkt-* apps and exit
@@ -10,7 +13,8 @@
 #
 # Before the vm tier it runs ../flk-sanity.sh; fix whatever that reports
 # first (or pass --force to try anyway). Per-test logs go to $FLK_TEST_OUT
-# (default: a fresh dir under /tmp), and failures print the tail inline.
+# (default: a fresh dir under /tmp, removed again when nothing failed and
+# --keep wasn't given), and failures print the tail inline.
 #
 # Writing tests: see tests/lib/harness.sh. Results are PASS, FAIL,
 # PEND (feature not built yet: `pending "why"`) and SKIP (`skip_test "why"`).
@@ -39,13 +43,20 @@ FLK_TMUX_SOCKET="flkt-$RUN_ID"
 # address, backup_dir): a file that doesn't exist means the defaults.
 # Tests that need settings write their own.
 FLK_HOST_CONFIG="${TMPDIR:-/tmp}/flk-tests-host-$RUN_ID.toml"
-export TESTS FLK_SRC FLK_BIN RUN_ID HOST_PORT FLK_TMUX_SOCKET FLK_HOST_CONFIG
+# No test command may ever reach another host: FLK_HOST=local keeps every
+# command here whatever an flk.toml says, and should one get past that,
+# "ssh" is the fake one with no peers. The remote tests (09, 48) lift
+# FLK_HOST for their own commands and give the fake ssh its peers.
+FLK_HOST=local
+FLK_SSH="$TESTS/lib/fake-ssh"
+FLK_FAKE_PEERS="${TMPDIR:-/tmp}/flk-tests-nopeers-$RUN_ID"
+export TESTS FLK_SRC FLK_BIN RUN_ID HOST_PORT FLK_TMUX_SOCKET FLK_HOST_CONFIG FLK_HOST FLK_SSH FLK_FAKE_PEERS
 
 TIER=all FORCE=0 KEEP=0 LIST=0 FILTERS=() CUR=""
 COLOR=1; [[ -t 1 && -z ${NO_COLOR:-} ]] || COLOR=0
 c() { ((COLOR)) && printf '\e[%sm%s\e[0m' "$1" "$2" || printf '%s' "$2"; }
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 clean() {
   local home=${FLK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/flk} d
@@ -67,6 +78,8 @@ parse_args() {
     case $1 in
       --fast)  TIER=fast ;;
       --vm)    TIER=vm ;;
+      --install) TIER=install ;;
+      --no-install) TIER=no-install ;;
       --force) FORCE=1 ;;
       --keep)  KEEP=1 ;;
       --list)  LIST=1 ;;
@@ -121,7 +134,7 @@ run_file() {
 
   echo; echo "$(c 1 "$name") $(c 90 "[$tier]")"
   if ((LIST)); then printf '    %s\n' "${todo[@]}"; return 0; fi
-  if [[ $tier == vm && $VM_OK != 1 ]]; then
+  if [[ $tier != fast && $VM_OK != 1 ]]; then
     for t in "${todo[@]}"; do echo "SKIP: host not ready for VMs (see flk-sanity.sh)" >"$OUT/$name.$t.log"; record SKIP "$t" "$OUT/$name.$t.log" 0; done
     return 0
   fi
@@ -155,7 +168,7 @@ run_file() {
         0)  record PASS "$t" "$log" $((SECONDS - start)) ;;
         99) record PEND "$t" "$log" $((SECONDS - start)) ;;
         98) record SKIP "$t" "$log" $((SECONDS - start)) ;;
-        *)  [[ $tier == vm ]] && dump_context >>"$log" 2>&1
+        *)  [[ $tier != fast ]] && dump_context >>"$log" 2>&1
             record FAIL "$t" "$log" $((SECONDS - start)) ;;
       esac
     done
@@ -183,6 +196,8 @@ preflight() {
 
 main() {
   parse_args "$@"
+  local own_out=0
+  [[ -n ${FLK_TEST_OUT:-} ]] || own_out=1   # a directory this run made is this run's to remove
   OUT=${FLK_TEST_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/flk-tests.XXXXXX")}
   WORK="$OUT/apps"; mkdir -p "$WORK"
   export OUT WORK KEEP
@@ -191,17 +206,18 @@ main() {
   local file tier
   for file in "$TESTS"/cases/*.sh; do
     tier=$(file_tier "$file")
-    [[ $TIER == all || $TIER == "$tier" ]] || continue
+    [[ $TIER == all || $TIER == "$tier" || ($TIER == no-install && $tier != install) ]] || continue
     run_file "$file"
   done
   ((LIST)) && exit 0
 
   touch "$OUT/results"
-  local n_fail; n_fail=$(grep -c '^FAIL ' "$OUT/results")
+  local n_fail logs; n_fail=$(grep -c '^FAIL ' "$OUT/results")
+  logs="logs: $OUT"; ((n_fail == 0 && own_out && !KEEP)) && logs=""
   echo
   printf '%s passed, %s failed, %s pending, %s skipped   %s\n' \
     "$(c 32 "$(grep -c '^PASS ' "$OUT/results")")" "$(c 31 "$n_fail")" \
-    "$(c 33 "$(grep -c '^PEND ' "$OUT/results")")" "$(grep -c '^SKIP ' "$OUT/results")" "$(c 90 "logs: $OUT")"
+    "$(c 33 "$(grep -c '^PEND ' "$OUT/results")")" "$(grep -c '^SKIP ' "$OUT/results")" "$(c 90 "$logs")"
   ((n_fail)) && sed -n 's/^FAIL /  failed: /p' "$OUT/results"
   if ((KEEP)); then echo "kept test apps (flkt-*-$RUN_ID); remove with: $0 --clean"
   else
@@ -209,6 +225,7 @@ main() {
     rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$FLK_TMUX_SOCKET" # kill-server leaves the socket file
   fi
   ((n_fail)) && exit 1
+  [[ -n $logs ]] || rm -rf -- "$OUT"
   exit 0
 }
 

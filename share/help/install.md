@@ -7,6 +7,19 @@ Get the code first if you haven't already:
 
     git clone https://github.com/dayne/d.flk
 
+**The short way: `{{SRC}}/install.sh`**, as the user who will use flk. It
+lists every step, asks before doing it, and goes from a clean system to
+"ready" in one run. Two steps need root (packages; the host setup):
+
+- with sudo, it runs them for you after showing what they change;
+- without sudo, it prints one command for an admin to run and waits.
+  When they have run it, it carries on by itself. The admin needs to
+  know nothing about flk: the command explains what it is, lists every
+  change, asks before each part, and says how to undo it.
+
+Stopping it is safe; run it again and it goes on from where the host is.
+`--yes` asks nothing. The steps below are the same ones, by hand.
+
 > **Note:** Steps that use `sudo` must be run directly in a terminal.
 > `sudo` requires a TTY to prompt for your password and will fail if
 > invoked from a script runner or pipe that has no terminal.
@@ -18,12 +31,20 @@ Get the code first if you haven't already:
 
 2. **Root setup.**
 
-       sudo {{SRC}}/setup-host.sh --install-service  # kvm group, bridge, taps, NAT, port helper, boot units
+       sudo {{SRC}}/setup-host.sh --user NAME  # kvm group, bridge, taps, NAT, port helper, boot units
+
+   NAME is who will use flk (left out: whoever ran sudo). It first shows
+   everything it will change and why, then asks before each part. Part 1
+   is the missing packages of step 1, so you needn't install them first
+   (`--packages-only` does only that; `--with go,sshfs` adds the optional
+   ones). If
+   someone else has to run it for you, `{{SRC}}/setup-host.sh --plan`
+   prints the same list without root, to send them.
 
    That's the networking plus the systemd units that recreate it at boot,
    run flk's tmux server, and stop machines gracefully at shutdown and
    resume them at boot. Re-run it after updating flk, or to change an
-   option (it's safe with machines running). Without `--install-service`
+   option (it's safe with machines running). With `--no-service`
    you get the networking only, and a reboot leaves all machines down;
    `flk doctor` warns when the units are missing or out of date.
 
@@ -67,6 +88,7 @@ Get the code first if you haven't already:
 
 6. **Check.** `flk doctor` should say "Ready to fly, locally." (any `!`
    lines under "Optional" after it are features you can add later).
-   `{{SRC}}/tests/run.sh` runs the end-to-end tests (a few minutes).
+   `{{SRC}}/tests/run.sh --no-install` runs the end-to-end tests (a few minutes;
+   without `--no-install` it also installs flk in a VM of each distro).
 
 Next: flk help first-app

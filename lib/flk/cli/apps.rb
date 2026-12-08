@@ -74,13 +74,15 @@ module Flk
       end
       return puts(JSON.pretty_generate(rows)) if o[:json]
       return puts("No releases") if rows.empty?
-      Util.table(%w[VERSION STATUS MACHINES SOURCE KERNEL CREATED], rows.reverse.map do |r|
+      from = rows.any? { _1["origin"] } # only apps another host deploys here have the column
+      Util.table([*%w[VERSION STATUS MACHINES SOURCE], *("FROM" if from), *%w[KERNEL CREATED]], rows.reverse.map do |r|
         status = if r["status"] == "failed" then "failed: #{r['failure']}"
                  elsif r["current"] then "current"
                  elsif r["image"] then "kept (flk releases rollback v#{r['version']})"
                  else "image pruned"
                  end
-        ["v#{r['version']}", status, r["machines"], r["source"], Kernel.name(r["kernel"]) || "-", Util.ago(r["created_at"])]
+        ["v#{r['version']}", status, r["machines"], r["source"], *(Peer.origin_label(r["origin"]) || "-" if from),
+         Kernel.name(r["kernel"]) || "-", Util.ago(r["created_at"])]
       end)
     end
 
@@ -164,7 +166,7 @@ module Flk
                 "kernel" => Kernel.info }
         meta["releases"] << rel
         a.save_meta(meta)
-        roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre, restore: restore)
+        Events.because("rollback") { roll!(a, rel, mconfig, machines, no_rollback: o[:no_rollback], pre_backup: pre, restore: restore) }
       end
     ensure
       copy_deploy_backups(a, version, pre) if version # after the lock: a copy can take a while
@@ -230,6 +232,7 @@ module Flk
       kept = a.volumes.select { App.external_volume?(_1) }
       Util.with_lock { a.machines.each { destroy_machine(_1, force: true) } }
       FileUtils.rm_rf(a.dir) # external volume files live outside it
+      FileUtils.rm_rf(Peer.src_dir(ROOT, name)) # its directory, if another host sent it here
       Image.untag(name)
       Image.remove_trial(name)
       puts "Destroyed app #{name}"
@@ -297,22 +300,24 @@ module Flk
         rel = App.new(config.app).then { _1.exists? ? _1.current_release : nil }
         puts JSON.pretty_generate("file" => config.path, "parsed" => config.data, "machine_config" => config.machine_config,
                                   "preflight" => config.preflight, # [deploy] preflight, run on the host
+                                  "before_roll" => config.before_roll,
+                                  "local_before" => config.local_before, # run where flk deploy is typed
+                                  "local_after" => config.local_after,
                                   "warnings" => warning_strings(config),
                                   # what the deploy of the release the machines are on saw in its image (flk build: now)
                                   "image_warnings" => rel ? Array(rel["warnings"]) : nil)
       end
     end
 
-    # Keys whose value may be a list: KEY=A,B writes ["A", "B"].
-    LIST_KEYS = %w[bind].freeze
 
     def config_set(args, _o)
       updates = args.map do |arg|
         key, _, raw = arg.partition("=")
         raise Error, "expected KEY=VALUE, got: #{arg}" unless arg.include?("=")
         host_key!(key)
-        next [key, raw.split(",").map(&:strip)] if LIST_KEYS.include?(key) && raw.include?(",")
-        next [key, raw] unless key.end_with?("_keep", "_days", "_percent")
+        # a list key: KEY=A,B writes ["A", "B"]; one value stays a string
+        next [key, raw.split(",").map(&:strip)] if Host::TYPES[key] == "list" && raw.include?(",")
+        next [key, raw] unless Host::TYPES[key] == "number"
         [key, Integer(raw, 10)] rescue raise(Error, "#{key} must be a whole number, got: #{raw}")
       end.to_h
 
@@ -346,7 +351,11 @@ module Flk
     end
 
     def host_key!(key)
-      raise Error, "unknown config key '#{key}' (known: #{Host::KEYS.join(', ')})" unless Host::KEYS.include?(key)
+      if Host::TABLES.include?(key)
+        raise Error, "[#{key}] is a table: flk config set and unset don't write those; edit #{Host::PATH} " \
+                     "(see it with: flk config show --host)"
+      end
+      raise Error, "unknown config key '#{key}' (known: #{Host::SETTABLE.join(', ')})" unless Host::KEYS.include?(key)
     end
 
     def host_lines = File.exist?(Host::PATH) ? File.readlines(Host::PATH) : []

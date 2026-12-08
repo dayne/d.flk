@@ -1,10 +1,10 @@
 # Install test: run through the flk install steps inside a fresh Arch Linux VM.
 # Verifies package detection, flk-sanity.sh output, flk setup, and --fix.
 #
-# TIER=vm because it boots a full microVM (Arch Linux, ~1GB RAM).
+# Its own tier (tests/run.sh --no-install leaves it out): it boots a full microVM (Arch Linux, ~1GB RAM).
 # Expect a minute or two after the image build: pacman -Sy + install + firecracker/kernel download.
 # Run alone: tests/run.sh 61
-TIER=vm
+TIER=install
 
 setup_file() {
   stage_app install-arch

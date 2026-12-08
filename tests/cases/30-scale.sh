@@ -84,3 +84,29 @@ test_missing_volume_file_blocks_start() {
   flk machine start "$m"
   wait_mc 60 "$(machine_ip 1)"
 }
+
+# machine destroy: a running machine needs --force; the volume stays,
+# unattached, and the app's other machine is untouched.
+test_machine_destroy_keeps_the_volume() {
+  flk scale count 2 >/dev/null
+  assert_eq 2 "$(machine_count)" "machines before"
+  local id2 out; id2=$(machine_id 2)
+  wait_mc 60 "$(machine_ip 2)"
+  out=$(flk machine destroy "$id2" 2>&1) && fail "destroyed a running machine without --force"
+  assert_contains "$out" "is running; stop it or pass --force"
+  assert_eq 2 "$(machine_count)" "machines after the refusal"
+  out=$(flk machine destroy "$id2" --force) || fail "destroy --force: $out"
+  assert_contains "$out" "Machine $id2"
+  assert_eq 1 "$(machine_count)" "machines after destroy"
+  [[ ! -e $FLK_HOME/apps/$APP/machines/$id2 ]] || fail "the machine's directory is still there"
+  assert_eq 2 "$(flk volumes list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')" "both volumes kept"
+  assert_eq 1 "$(flk volumes list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).count { _1["attached_machine"].nil? }')" "its volume is unattached"
+  assert_contains "$(flk events --json -n 20)" "machine.destroyed"
+  mc_up "$(machine_ip 1)" || fail "the other machine stopped answering"
+  out=$(flk machine destroy "$id2" 2>&1) && fail "destroyed a machine that is gone"
+  # a stopped machine goes without --force (rm is the short name)
+  flk machine stop "$(machine_id 1)" >/dev/null
+  flk machine rm "$(machine_id 1)" >/dev/null || fail "machine rm of a stopped machine"
+  assert_eq 0 "$(machine_count)" "no machines left"
+  assert_eq 2 "$(flk volumes list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).count { _1["attached_machine"].nil? }')" "both volumes free"
+}

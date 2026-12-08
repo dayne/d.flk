@@ -44,12 +44,15 @@ Change things
   [checks.NAME] type = ...           log|tcp|http|exec|udp|disk: deploys wait for them; failures roll back
   [checks.NAME] interval = "5m"      also while it runs (flk-check.timer); flk status shows the results
   [deploy] preflight = "CMD"         a host check before the build; non-zero stops the deploy
+  [deploy] before_roll = "CMD"       a host check after the build, just before the machines; the same
+  [deploy] local_before / local_after  commands where flk deploy is typed, around the whole deploy
 
 Data
   flk volumes backup [NAME]          copy to backup_dir (~/.config/flk/host.toml) or --to DIR
   flk volumes backups                list them; restore NAME [BACKUP] with the machine stopped
   flk volumes verify [NAME]          check the latest backup (e2fsck -n + verify hook), no stop
   flk volumes restore NAME --as NEW  a backup into a new volume (test a restore, no stop)
+  flk -a TRIAL volumes restore NAME --from-app APP   APP's backup as a volume of TRIAL (a restore drill)
   flk volumes copy [NAME]            latest backup to backup_copy_to (another disk/host)
   flk volumes move NAME --dir DIR    move a volume's file to another disk (machine stopped)
   flk files ls VOL[:PATH]            files in a volume (--backup B: in a backup); cat VOL:PATH

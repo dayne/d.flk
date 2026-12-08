@@ -67,6 +67,12 @@ json_get() {
     puts v.is_a?(String) ? v : JSON.generate(v)' "$1"
 }
 
+# ev_field TYPE KEY: KEY of $APP's newest event of that type ("" if none)
+ev_field() {
+  flk events --json -n 200 | ruby -rjson -e 'e = $stdin.each_line.map { JSON.parse(_1) }.reverse.find { _1["type"] == ARGV[0] }
+    v = e && e[ARGV[1]]; puts v.is_a?(String) ? v : (v.nil? ? "" : JSON.generate(v))' "$1" "$2"
+}
+
 # machine records for $APP, ordered by tap index: machines FIELD
 machines() {
   ruby -rjson -e 'Dir[File.join(ARGV[0], "apps", ARGV[1], "machines", "*", "machine.json")]

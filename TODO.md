@@ -12,7 +12,7 @@ there). This index keeps them in view. At the start of a flk session, read
 every `~/*/BUGS.flk.md` "Open" section and update this list. When one is
 fixed, set its `Status: fixed in <commit>: ...` line in the app's file (the
 workflow in its header), and the app's owner confirms. Last checked
-2026-11-20.
+2026-12-06.
 
 | Report | Title | Where it's planned |
 |---|---|---|
@@ -28,6 +28,19 @@ workflow in its header), and the app's owner confirms. Last checked
 | valheim #1 | A health check for UDP-only servers (udp / a2s) | M6: `type = "udp"`, on main since d49b4a8; valheim to confirm |
 | valheim #3 | A pre-deploy check the app owns (`[deploy] preflight`) | M6: `[deploy] preflight`, on main since d49b4a8; valheim to confirm |
 | flkforge #1 | Any `type = "http"` check crashed deploy (NameError) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
+| spaceengineers #1 | The host's free memory in `flk doctor` | done, on main 92c1bdc (`memory` in doctor and its JSON); spaceengineers to confirm |
+| spaceengineers #2 | A backup can't be restored into another app without a file outside flk | done, on main a95f74b: `flk -a TRIAL volumes restore NAME --from-app APP` (same host; across hosts is still R4); spaceengineers to confirm |
+| spaceengineers #3 | A check just before the roll, not only before the build | done, on main 94cf7b5: `[deploy] before_roll`, `--no-before-roll`; `flk help remote` says what a cut-off deploy does (and a cut-off build now stops on the peer); spaceengineers to confirm |
+| gamebus #1 | Backup events with fields, not only a sentence | done, on main 4d0e0dd: keys beside `detail` on the backup events (`volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`; `step` on a failure); no `timer` reason (flk has no timer); gamebus to confirm |
+| gamebus #2 | A stop that says why | done, on main 4d0e0dd: `reason` on `machine.stopped` and the start-side events; gamebus to confirm |
+| gamebus #3 | A follower of another host that notices the host is gone | done, on main 4d0e0dd: ServerAlive options on flk's ssh; a killed flk ends its ssh. Not tried on a real outage |
+| gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping: on main 2026-12-07, `keep_daily` / `keep_weekly`); gamebus to confirm |
+| gamebus #5 | A deploy hook that runs where `flk deploy` was typed | done, on main 14d3109: `[deploy] local_before` / `local_after`, `--no-local-hooks`; results are `succeeded` and `failed` (no `rolled_back`); gamebus to confirm |
+| gamebus #6 | The hub sets `FLK_SSH` to share one ssh connection: keep it working, or document a way to add ssh options | done, on main 18c0458: `FLK_SSH` is documented as supported (guide, `flk help remote`) and tested with options, for ssh and rsync; no `FLK_SSH_OPTS` or host.toml key; gamebus to confirm |
+| gamebus #7 | `events -f --since`: say where the backlog ends and live begins | done, on main e589365: `events --follow --json` prints `{ at, type: "follow.live" }` once between the history and new events, also with no history; nothing in plain text; gamebus to confirm |
+| enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
+| minecraft #11 | Backup-age warnings for an app that skips backups on purpose | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its option b; no per-app override); minecraft to confirm |
+| valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its job runs `--if-changed`; no rule without a job); valheim to confirm |
 | flkforge #2 | A log check ending in `$` never matched (`\r\r\n` line ends) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
 | enshrouded #4 | `volumes backups` still lists copies that were pruned there | fixed in 56721dc (history.md) |
 | enshrouded #3 | No current health for a long-running machine; its boot scrolls out of `flk logs` | Health while running: on main since a4654bc (`interval`, `flk check`, `checks` in status, `flk-check.timer`); enshrouded to adopt and confirm; `flk logs --boot` on main since 2f5f00f; `[flk] log_max_mb` on main since 53483cd; all in 0.6.0 |
@@ -47,6 +60,19 @@ docs/history.md).
 
 ## Setup and host checks
 
+- [ ] **The new host setup, once on mud and on nexus** (Dayne):
+  `sudo /home/dayne/flk/setup-host.sh --user dayne` on mud and `sudo
+  /home/dayne/Projects/d.flk/setup-host.sh --user dayne` on nexus. Until
+  then `flk-net.service` there runs the checkout's `setup-host.sh` as
+  root at boot, and doctor's "boot service" line warns. Port forwards
+  drop for a moment.
+- [ ] **Left over from the install for a user without sudo** (on main
+  721e8c9, 2026-12-05; `docs/history.md`, `docs/install-wizard-plan.md`
+  "The trial"). Not yet seen: how the admin part reads to an admin who
+  doesn't know flk (ask the one on singularity); `setup-host.sh` with
+  an active ufw; a machine booting through `flk-tmux.service` before
+  the user has logged in again; `install.sh` for a user who has sudo
+  (it then runs the root part itself: only its hand-over is tested).
 - [ ] **Firewall and distro paths are untested on real hosts.** Only Ubuntu
   with Docker's firewall rules has been run end to end. These were written
   blind and need one pass each on a real host:
@@ -80,6 +106,77 @@ lazyflk only uses flk's CLI, so what it needs are flk changes. Every new
 JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
+
+- [ ] **A line between history and live in `events --follow --json`
+  (on main e589365, 2026-12-07; asked by gamebus #7).** To
+  tell lazyflk: its follower (`events --all --json --follow`) now gets
+  one line `{ "at", "type": "follow.live" }` after the backlog. It has
+  no `app` or `machine` and is no event: skip it, or draw it as the
+  "live from here" rule. Until then it shows as one odd row per start.
+- [ ] **Backups kept by day and week (on main, 2026-12-07).** Additive, to tell lazyflk: `volumes backups --json`
+  rows have `kept_as` (`["last", "daily", "weekly"]`, those that apply;
+  empty: pruned at the next backup). New host keys
+  (`backup_keep_daily`, `backup_keep_weekly`, `backup_copy_keep_daily`,
+  `backup_copy_keep_weekly`: numbers, 0 to 3650) arrive through
+  `host_keys`; new flk.toml keys `[flk.backup] keep_daily`,
+  `keep_weekly` through the config keys.
+- [ ] **Host keys with types (on main 5e9745d, 2026-12-05;
+  asked by lazyflk).** Additive, to tell lazyflk: `flk help --all
+  --json` has `host_keys`: `[{ name, type (string, number, list,
+  table), settable, min?, max? }]`, so its host settings form needn't
+  know key names or guess numbers from their endings. `config set` and
+  `unset` refuse a table key (`peers`) with "[peers] is a table...";
+  their "Known keys" note lists the settable ones only. `flk help
+  check` says `changed` is a word or null: `failed`, `recovered`,
+  `passed` for an app's check, `problem` or `recovered` for a host row;
+  `skipped` is a sentence.
+- [ ] **Deploy hooks of this host (on main 14d3109,
+  2026-12-05).** Additive, to tell lazyflk: `flk config show` has
+  `local_before` and `local_after` beside `preflight`; `flk deploy
+  --no-local-hooks`. A deploy lazyflk starts runs them on the host
+  lazyflk runs on.
+- [ ] **Fields on events (on main 4d0e0dd, 2026-12-05).**
+  Additive, to tell lazyflk: in `flk events --json`, `machine.stopped`
+  and the start-side events have `reason` (`stop`, `deploy`, `backup`,
+  `rollback`, `host`...: a stop inside a deploy or backup can be shown
+  as planned), and the backup events have their facts as keys (`volume`,
+  `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`, `step`,
+  `why`, `to`). `flk help --all`, Events.
+- [ ] **Backups that were skipped (on main afb96d6,
+  2026-12-05).** Additive, to tell lazyflk: a backup in `volumes backups
+  --json` may have `checked_at` and `checked_detail` (a later `backup
+  --if-changed` found nothing new since it: show the backup as current
+  as of then, not as old); a new event type `backup.skipped`.
+- [ ] **A restore from another app (on main a95f74b,
+  2026-12-04).** Additive, to tell lazyflk: `flk volumes restore NAME
+  --from-app APP [--as NEW]`; a volume made that way has
+  `restored_from_app` beside `restored_from` in `volumes list --json`.
+- [ ] **The host's setup record and root fixes (on main 6170a95,
+  2026-12-05).** Additive, to tell lazyflk: `flk doctor --json` has
+  `setup`: `{ user, at, version, checks: { ufw, firewalld, docker,
+  sudoers: { status, detail } } }` or null, and each entry of `checks`
+  has `needs_root` (the fix is root's: for a user without sudo, an
+  admin's). Hints for root fixes now read `sudo /path/setup-host.sh
+  --user NAME`, or "ask an admin to run: ..." without sudo.
+- [ ] **`before_roll` and interrupted rolls (on main 94cf7b5,
+  2026-12-02).** Additive, to tell lazyflk: `flk config show` has
+  `before_roll` beside `preflight`; `flk deploy --no-before-roll`; a
+  `deploy.failed` event whose detail starts "before_roll failed" (no
+  machine was touched) or "interrupted during the roll" (machines left
+  where they were).
+- [ ] **Host memory (on main 92c1bdc, 2026-12-02).** Additive, to
+  tell lazyflk: `flk doctor --json` has `memory`: `{ total_mb,
+  available_mb, machines_mb, running_mb }`, and a `memory` check (always
+  `pass`) whose label says the same. With `-H HOST` it is that host's.
+- [ ] **Apps on another host (flk 0.8.0, main `b3618cf`, 2026-11-25).**
+  Additive, to tell lazyflk: `flk peers --json`;
+  `flk version --json` (`host`); `origin` on a release; `-H HOST` /
+  `FLK_HOST` on every command, so a second host is the same CLI with one
+  more option. `flk apps list` and `context --all` still show this host
+  only: one list over both hosts is R5 in `docs/remote-design.md`, and
+  lazyflk's wishes for its shape go there. gamebus: `flk -H nexus events
+  --all -f --json` is nexus's stream (a follower cut off here stops
+  there).
 
 - [ ] **Health while running** (flk, 2026-11-20, on main since a4654bc;
   lazyflk's planned "Health while running"). New and additive:
@@ -353,8 +450,11 @@ matches `fib daddr type local`), or only on `bind` addresses (host.toml,
   NAS / a second drive as just another `--to`, or rsync/restic of
   backup_dir; an in-guest `sync`/fsfreeze through `flk exec`.
 - [ ] **Snapshots of machines** (Firecracker snapshot/restore): suspend and
-  sub-second resume. Measured on mud and designed, not built:
-  `docs/snapshot-design.md` (2026-11-24). Its "Open" list waits on Dayne.
+  sub-second resume. **Picked up again on 2026-12-08** (Dayne: a
+  needrestart restart of `flk-tmux.service` after an apt upgrade cost
+  every game a cold start). Being built on branch `snapshot-design`
+  (worktree `~/flk-snapshot-design`), from `docs/snapshot-design.md`:
+  its "Decided" section has Dayne's answers, "Order of work" the steps.
 
 ## Guest kernels
 
@@ -396,6 +496,13 @@ must be built in (`=y`).
   kernel (`vmlinux.prev`) so a machine can go back to it.
 
 ## Machines
+
+- [ ] **A roll that finishes without its client** (idea, 2026-12-02; not
+  asked for). A deploy killed during the roll stops where it is; the
+  machine being updated can be left stopped. It could ignore TERM/HUP
+  from `==> Updating` on and finish (or put the machine back). Today:
+  `deploy.failed` says where machines were left, `flk help remote` says
+  to use tmux.
 
 - [x] **`flk ssh mount`: a running machine's directory mounted on the
   host** (Dayne's idea, 2026-11-17; on main since ed47eab; history.md).

@@ -25,7 +25,7 @@ module Flk
       reap_exited
       return puts(JSON.pretty_generate(ports_json)) if o[:json]
       active, waiting, blocked = Ports.table
-      puts Util.yellow("Port helper not installed; run: sudo #{SETUP_HOST}\n") unless Ports.available?
+      puts Util.yellow("Port helper not installed; #{Util.sudo? ? 'run' : 'to do'}: #{Util.setup_host_cmd}\n") unless Ports.available?
       return puts("No forwarded ports (add [[services.ports]] to flk.toml)") if [active, waiting, blocked].all?(&:empty?)
       row = ->(r, status) { [Ports.label(r), r["machine"], "#{r['ip']}:#{r['internal_port']}", r["app"], status] }
       Util.table(%w[HOST_PORT MACHINE TARGET APP STATUS],

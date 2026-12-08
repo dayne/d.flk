@@ -35,6 +35,9 @@ test_failing_check_rolls_the_machine_back() {
   assert_contains "$out" "is back on v1"
   assert_contains "$(tail -n 1 <<<"$out")" "Next: flk logs -i $(machine_id) --no-tail" "next step after a failed check"
   assert_eq 1 "$(release_of_machine)" "machine release after the failed deploy"
+  # gamebus #2: the roll's stop is the deploy's; going back is a rollback
+  assert_eq "deploy rollback" "$(ev_field machine.updated reason) $(ev_field machine.rolled_back reason)" "why"
+  assert_eq rollback "$(ev_field machine.stopped reason)" "the newest stop: taking the failed release down"
   assert_eq failed "$(release_field 2 status)" "v2 status"
   assert_eq 1 "$(current_release)" "current release"
   wait_mc 60
@@ -160,4 +163,72 @@ test_preflight_stops_the_deploy_before_the_build() {
   out=$(flk deploy --no-preflight 2>&1) || fail "deploy --no-preflight failed: $out"
   assert_contains "$out" "Skipping [deploy] preflight (--no-preflight)"
   wait_mc 60
+}
+
+# [deploy] before_roll: after the build, before the first machine. The
+# preflight passes and leaves a flag, as a player joining during a long
+# build would (../spaceengineers.flk BUGS.flk.md #3).
+test_before_roll_stops_the_deploy_after_the_build() {
+  set_checks '' '[deploy]' '  preflight = "touch players"' \
+    '  before_roll = "echo roll $FLK_APP v$FLK_RELEASE $FLK_IMAGE in $(basename $PWD); test ! -e players || { echo 1 player on >&2; exit 3; }"'
+  local out n pid rel; n=$(flk releases --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')
+  pid=$(flk machine list --json | json_get 0.pid); rel=$(release_of_machine)
+  out=$(flk deploy 2>&1) && fail "deploy went on after a failing before_roll"
+  assert_contains "$out" "Converting image to rootfs" "the build came first"
+  assert_contains "$out" "roll $APP v$((n + 1)) flk.local/$APP:v$((n + 1)) in $(basename "$APP_DIR")" "before_roll env and directory"
+  assert_contains "$out" "before_roll failed (exit 3): 1 player on"
+  assert_contains "$out" "before_roll failed; machines unchanged (still on v$rel); the image was built and is kept"
+  assert_contains "$out" "flk deploy --no-before-roll"
+  [[ $out != *"stopping"* ]] || fail "the deploy stopped a machine after a failing before_roll: $out"
+  assert_eq "$pid" "$(flk machine list --json | json_get 0.pid)" "the machine was never stopped"
+  assert_eq "$n" "$(flk releases --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')" "no release recorded"
+  [[ ! -e $FLK_HOME/apps/$APP/images/v$((n + 1)).ext4 ]] || fail "the rootfs of the release that wasn't made is still there"
+  local tags; tags=$(flk images list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).select { _1["repo"].end_with?("/" + ARGV[0]) }.map { _1["tag"] }.join(" ")' "$APP")
+  assert_contains " $tags " " build " "the image is kept as the app's flk build"
+  [[ " $tags " != *" v$((n + 1)) "* ]] || fail "the release tag stayed: $tags"
+  assert_contains "$(flk events --json -n 5)" "before_roll failed; machines unchanged"
+
+  rm "$APP_DIR/players"
+  sed -i 's/preflight = "touch players"/preflight = "true"/' "$APP_DIR/flk.toml"
+  out=$(flk deploy 2>&1) || fail "deploy failed with a passing before_roll: $out"
+  assert_contains "$out" "==> Before the roll: echo roll"
+  assert_eq "$((n + 1))" "$(release_of_machine)" "the machine is on the new release"
+  wait_mc 60
+  sed -i 's/test ! -e players/false/' "$APP_DIR/flk.toml"
+  out=$(flk deploy --no-before-roll 2>&1) || fail "deploy --no-before-roll failed: $out"
+  assert_contains "$out" "Skipping [deploy] before_roll (--no-before-roll)"
+  wait_mc 60
+}
+
+# m.gamebus BUGS.flk.md #5: commands of the place the deploy is typed at,
+# around the whole of it. local_after runs however it ended, and says how.
+test_local_hooks_run_around_the_deploy() {
+  local out log="$APP_DIR/local-hooks.log" rel; rel=$(release_of_machine)
+  toml_append '  local_before = "echo before $FLK_APP on $FLK_DEPLOY_HOST v$FLK_RELEASE in $(basename $PWD) >> local-hooks.log"' \
+    '  local_after = "echo after $FLK_DEPLOY_RESULT v$FLK_RELEASE >> local-hooks.log; echo told the hub"'
+  # before_roll is `false` here: the deploy fails after its build
+  out=$(flk deploy 2>&1) && fail "deploy passed a failing before_roll"
+  assert_contains "$out" "==> Before the deploy, here: echo before"
+  assert_contains "$out" "==> After the deploy, here: echo after"
+  assert_contains "$out" "told the hub"
+  assert_eq "before $APP on $(flk version --json | json_get host) v$rel in $(basename "$APP_DIR")"$'\n'"after failed v$rel" "$(cat "$log")" "a failed deploy"
+  : >"$log"
+  out=$(flk deploy --no-before-roll 2>&1) || fail "deploy failed: $out"
+  assert_eq "before $APP on $(flk version --json | json_get host) v$rel in $(basename "$APP_DIR")"$'\n'"after succeeded v$((rel + 1))" "$(cat "$log")" "a deploy that went through"
+  wait_mc 60
+  # skipped when asked
+  : >"$log"
+  out=$(flk deploy --no-before-roll --no-local-hooks 2>&1) || fail "deploy failed: $out"
+  assert_contains "$out" "Skipping [deploy] local_before and local_after (--no-local-hooks)"
+  assert_eq "" "$(cat "$log")" "--no-local-hooks"
+  wait_mc 60
+  # local_before says no: nothing starts, and there is no "after"
+  sed -i 's/^  local_before = .*/  local_before = "echo maintenance window is closed; exit 4"/' "$APP_DIR/flk.toml"
+  rel=$(release_of_machine)
+  out=$(flk deploy --no-before-roll 2>&1) && fail "deploy went on after a failing local_before"
+  assert_contains "$out" "local_before failed (exit 4): maintenance window is closed"
+  assert_contains "$out" "The deploy didn't start: nothing was sent, built or changed."
+  assert_eq "" "$(cat "$log")" "no local_after when the deploy never started"
+  assert_eq "$rel" "$(release_of_machine)" "the machine is untouched"
+  assert_eq "echo maintenance window is closed; exit 4" "$(flk config show | json_get local_before)" "config show"
 }

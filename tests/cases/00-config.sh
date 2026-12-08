@@ -129,6 +129,26 @@ test_kill_timeout_formats() {
   assert_contains "$out" "can't parse kill_timeout"
 }
 
+# enshrouded.flk BUGS #6: hours, and combined forms, wherever a duration
+# is read; the error names what is taken.
+test_durations_take_hours() {
+  stage_app hello
+  toml_append '' '[checks.space]' '  type = "disk"' '  path = "/"' '  interval = "1h"' '  grace_period = "1h30m"' '  timeout = "90s"'
+  local cfg; cfg=$(config)
+  assert_eq 3600 "$(json_get machine_config.checks.0.interval <<<"$cfg")" '"1h"'
+  assert_eq 5400 "$(json_get machine_config.checks.0.grace_period <<<"$cfg")" '"1h30m"'
+  assert_eq 90 "$(json_get machine_config.checks.0.timeout <<<"$cfg")" '"90s"'
+  local bad out
+  for bad in 1x 2d 1.5m 1h30 h; do
+    sed -i "s/^  interval = .*/  interval = \"$bad\"/" "$APP_DIR/flk.toml"
+    out=$(config 2>&1) && fail "accepted interval = $bad"
+    assert_contains "$out" "can't parse check space interval '$bad' (want seconds, or a number with s, m or h: 30, \"30s\", \"5m\", \"1h\", \"1h30m\")"
+  done
+  sed -i -e 's/^  interval = .*/  interval = "2h"/' -e 's/^app = .*/&\nkill_timeout = "2h"/' "$APP_DIR/flk.toml"
+  out=$(config 2>&1) && fail "accepted kill_timeout = 2h"
+  assert_contains "$out" "over the 300s"
+}
+
 test_kill_timeout_capped() {
   stage_app hello
   sed -i 's/^app = .*/&\nkill_timeout = "5m"/' "$APP_DIR/flk.toml"
@@ -187,7 +207,17 @@ test_doctor_json() {
     d["checks"].each { |c| abort "no id: #{c}" unless c["id"].to_s.match?(/\A[a-z_]+(:\S.*)?\z/) }
     %w[kvm bridge kernel engine].each { |id| abort "no #{id} check" unless d["checks"].any? { _1["id"] == id } }
     abort "no disk check" unless d["checks"].any? { _1["id"].start_with?("disk:/") }
-    abort "ok disagrees with checks" unless d["ok"] == d["checks"].none? { _1["status"] == "fail" }' "$out"
+    abort "ok disagrees with checks" unless d["ok"] == d["checks"].none? { _1["status"] == "fail" }
+    # spaceengineers.flk BUGS #1: memory of the host, in MB
+    m = d["memory"] or abort "no memory"
+    %w[total_mb available_mb machines_mb running_mb].each { |k| abort "memory.#{k}: #{m[k].inspect}" unless m[k].is_a?(Integer) }
+    abort "memory: #{m}" unless m["total_mb"] > 0 && m["available_mb"].between?(0, m["total_mb"]) && m["running_mb"] <= m["machines_mb"]
+    c = d["checks"].find { _1["id"] == "memory" } or abort "no memory check"
+    abort "memory check: #{c}" unless c["status"] == "pass" && c["label"].match?(/\Amemory: [\d.]+G, [\d.]+G available; machines are set to use [\d.]+G/)' "$out"
+  # read from /proc/meminfo's kB, with the machines flk knows of; nothing where it can't be read
+  assert_eq '[2048,1024,true]' "$(ruby -I"$FLK_SRC/lib" -rflk -rjson -e 'c = Flk::CLI.new
+    m = c.send(:host_memory, "MemTotal:  2097152 kB\nMemFree: 1 kB\nMemAvailable: 1048576 kB\n")
+    puts JSON.generate([m["total_mb"], m["available_mb"], c.send(:host_memory, "garbage").nil?])')" "host_memory"
 }
 
 # Two host checks with a setting each: room on the disk under flk's
@@ -343,12 +373,26 @@ test_config_set_and_unset() {
   assert_eq "backup_keep = 4" "$(cat "$h")" "a rejected set leaves the file as it was"
   out=$(FLK_HOST_CONFIG="$h" flk config unset nope 2>&1) && fail "unset of an unknown key passed"
   assert_contains "$out" "unknown config key 'nope'"
+  # asked by lazyflk: a table can't be written this way, and says so; the
+  # keys, their types and which can be set are in help --all --json
+  for out in "set peers=nexus" "unset peers"; do
+    out=$(FLK_HOST_CONFIG="$h" flk config $out 2>&1) && fail "config $out passed"
+    assert_contains "$out" "[peers] is a table"
+  done
+  assert_eq "backup_keep = 4" "$(cat "$h")" "nothing written"
+  [[ $(flk help config set) != *"name, peers"* ]] || fail "config set's known keys still list peers as one of them"
+  assert_eq "bind:list:true disk_warn_percent:number:true:1-100 peers:table:false" "$(flk help --all --json | ruby -rjson -e '
+    k = JSON.parse($stdin.read)["host_keys"].to_h { [_1["name"], _1] }
+    puts %w[bind disk_warn_percent peers].map { |n| [n, k[n]["type"], k[n]["settable"], (k[n]["min"] && "#{k[n]["min"]}-#{k[n]["max"]}")].compact.join(":") }.join(" ")')" "host_keys"
+  # every number key is written as a number
+  FLK_HOST_CONFIG="$h" flk config set backup_copy_keep=3 backup_copy_warn_days=9 >/dev/null || fail "config set of number keys"
+  grep -qx 'backup_copy_keep = 3' "$h" && grep -qx 'backup_copy_warn_days = 9' "$h" || fail "numbers not written as numbers: $(cat "$h")"
 }
 
 # flk's exec and udp checks, and [deploy] preflight (M6 checks).
 test_exec_and_udp_checks() {
   stage_app hello
-  toml_append '' '[deploy]' '  preflight = "test -f flk.toml"' \
+  toml_append '' '[deploy]' '  preflight = "test -f flk.toml"' '  before_roll = "bin/empty --quiet"' \
     '' '[checks.ready]' '  type = "exec"' '  command = "test -d /data"' \
     '' '[checks.tool]' '  type = "exec"' '  command = ["app", "--health"]' '  user = "root"' '  timeout = "3s"' \
     '' '[checks.query]' '  type = "udp"' '  port = 2457' '  send_hex = "FF FF FF FF 54"' '  expect = "^\\\\xFF"' \
@@ -356,6 +400,8 @@ test_exec_and_udp_checks() {
   local cfg; cfg=$(config 2>&1) || fail "config show failed: $cfg"
   assert_eq '["sh","-c","test -d /data"]' "$(json_get machine_config.checks.0.command <<<"$cfg")" "a command string runs with sh -c"
   assert_eq "test -f flk.toml" "$(json_get preflight <<<"$cfg")" "[deploy] preflight"
+  assert_eq "bin/empty --quiet" "$(json_get before_roll <<<"$cfg")" "[deploy] before_roll"
+  assert_eq "[]" "$(json_get warnings <<<"$cfg")" "before_roll is a known key"
   assert_eq 10 "$(json_get machine_config.checks.0.timeout <<<"$cfg")" "exec timeout default"
   assert_eq '["app","--health"]' "$(json_get machine_config.checks.1.command <<<"$cfg")" "a command list as is"
   assert_eq root "$(json_get machine_config.checks.1.user <<<"$cfg")" "exec user"
@@ -378,7 +424,7 @@ test_check_interval() {
   assert_eq null "$(json_get machine_config.checks.2.interval <<<"$cfg")" "no interval: deploys only"
   [[ $cfg != *"unknown key"* && $cfg != *"interval"*"ignores"* ]] || fail "interval warns: $cfg"
   local bad out
-  for bad in '"0s"' '"soon"' '"1h30m"'; do
+  for bad in '"0s"' '"soon"' '"1h30"'; do
     stage_app hello
     toml_append '' '[checks.c]' '  port = 80' "  interval = $bad"
     out=$(config 2>&1) && fail "config show accepted interval = $bad"
@@ -434,6 +480,10 @@ test_bad_checks_rejected() {
   toml_append '' '[deploy]' '  preflight = 3'
   out=$(config 2>&1) && fail "config show accepted preflight = 3"
   assert_contains "$out" "preflight must be a command string"
+  stage_app hello
+  toml_append '' '[deploy]' '  before_roll = ""'
+  out=$(config 2>&1) && fail "config show accepted an empty before_roll"
+  assert_contains "$out" "before_roll must be a command string"
 }
 
 # [[mounts]] seed (PLAN M6): only in the mount when it's on; true or false.
@@ -470,7 +520,7 @@ test_config_keys_json() {
     puts [e["table"], e["type"], e["flk_only"]].join(" ")
     e = k["primary_region"]
     puts [e["read"], e["flk_only"]].join(" ")
-    puts k.key?("mounts.seed") && k.key?("deploy.preflight") && k.key?("env.NAME") && k.key?("app")
+    puts k.key?("mounts.seed") && k.key?("deploy.preflight") && k.key?("deploy.before_roll") && k.key?("env.NAME") && k.key?("app")
     # the parser warns about exactly the keys that are not in the list
     Flk::AppConfig.known_keys.each do |sect, names|
       names.each do |n|
@@ -502,4 +552,30 @@ test_config_keys_json() {
   out=$(config 2>&1)
   assert_contains "$out" "unknown key flk.rootfs_extra"
   [[ $out != *"unknown key flk.rootfs_extra_mb"* ]] || fail "a listed key warns: $out"
+}
+
+# fly.toml's other names and places for things flk reads ([[services]]
+# tcp_checks / http_checks, [[restart]] max_retries), and fly.toml keys
+# flk has no use for: accepted without a warning.
+test_fly_names_for_checks_and_retries_and_unused_keys() {
+  stage_app hello
+  sed -i -e 's/^app = .*/&\nkill_signal = "SIGINT"\nswap_size_mb = 512/' -e 's/^\( *\)memory_mb = .*/&\n\1cpu_kind = "shared"/' "$APP_DIR/flk.toml"
+  toml_append '' '[[restart]]' '  policy = "on-failure"' '  max_retries = 3' \
+    '' '[[services]]' '  internal_port = 8080' '  protocol = "tcp"' '  auto_stop_machines = "off"' '  min_machines_running = 1' \
+    '  [[services.tcp_checks]]' '    grace_period = "5s"' '    interval = "20s"' \
+    '  [[services.http_checks]]' '    path = "/health"' '    timeout = "3s"'
+  local cfg; cfg=$(config 2>&1) || fail "config show failed: $cfg"
+  assert_eq 3 "$(json_get machine_config.restart.retries <<<"$cfg")" "max_retries is retries"
+  assert_eq on-failure "$(json_get machine_config.restart.policy <<<"$cfg")"
+  assert_eq services.tcp_checks.0 "$(json_get machine_config.checks.0.name <<<"$cfg")" "the check's name"
+  assert_eq tcp "$(json_get machine_config.checks.0.type <<<"$cfg")"
+  assert_eq 8080 "$(json_get machine_config.checks.0.port <<<"$cfg")" "a service's check is on its internal_port"
+  assert_eq 20 "$(json_get machine_config.checks.0.interval <<<"$cfg")"
+  assert_eq http "$(json_get machine_config.checks.1.type <<<"$cfg")"
+  assert_eq /health "$(json_get machine_config.checks.1.path <<<"$cfg")"
+  assert_eq 8080 "$(json_get machine_config.checks.1.port <<<"$cfg")"
+  assert_eq "[]" "$(json_get warnings <<<"$cfg")" "fly.toml keys flk doesn't use aren't warned about"
+  # ...while a key nobody has still is
+  sed -i 's/^swap_size_mb = .*/swap_size_gb = 1/' "$APP_DIR/flk.toml"
+  assert_contains "$(config | json_get warnings)" "swap_size_gb"
 }

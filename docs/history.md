@@ -97,6 +97,42 @@ G numbers lazyflk's docs refer to). Newer work is in `git log`.
 
 ### Setup and host checks
 
+- [x] **Installing for a user without sudo: two launches, one each**
+  (Dayne, 2026-12-05; on main 6170a95 and 721e8c9). The old way assumed
+  the person installing has sudo, took four or five runs of two scripts
+  with a re-login in the middle, and left root running a script from
+  the user's checkout at every boot. Now:
+  - `install.sh` is the user's one launch. It lists root's part and
+    their own, runs root's through sudo if they have it, and otherwise
+    prints one command for an admin and waits for root's record to
+    change, then carries on: downloads, PATH link, podman's short
+    names, and a last check of the whole host.
+  - `setup-host.sh --user NAME` is the admin's one launch. It says what
+    flk is, shows the plan first (`--plan` needs no root), asks before
+    each of five parts, installs the packages too (one list,
+    `share/packages.tsv`, read by flk, sanity and setup), checks its own
+    work as root (ufw, firewalld, Docker's chain, the sudo rule) and
+    writes it to `/etc/flk/setup.json` for the user's checks to read.
+  - Root runs only root-owned files: `/usr/local/libexec/flk-net`
+    (rendered from `libexec/flk-net`) and `flk-ports`.
+  - Every root fix flk prints is worded for its reader: `sudo ...` or
+    "ask an admin to run: sudo ...", with the whole path and the user's
+    name. Who has sudo is read from the groups, never asked of sudo (a
+    refused `sudo -n true` is logged as an incident).
+  Decided: `setup-host.sh` stays the admin part and `install.sh` is new
+  (not one script with two modes); the user's wizard waits instead of
+  exiting; without a terminal `install.sh` changes nothing unless
+  `--yes`; no re-login in the middle (a shell older than the kvm group
+  runs flk through `sg kvm`). Tried for real on singularity (Ubuntu
+  26.04, a user without sudo, an admin who doesn't know flk): it worked
+  in one launch each, and found that sudo-rs's `visudo -cq` prints on
+  stdout, and that a tmux server older than the group keeps the old
+  groups. The plan, the decisions and the trial are in
+  `docs/install-wizard-plan.md`. Tests: `03-host` (plan, record, root
+  checks with stand-ins, the hand-over with a fake record),
+  `06-ports-netns` (`flk-net` up and down for real in a private network
+  namespace), and the install tier (a cold `install.sh --no-wait` and
+  the package step on three distros).
 - [x] **Host checks while the host runs** (health-design.md step 3,
   2026-11-22). The checks `flk doctor` makes are run by the timer every
   5 minutes (`flk check --all --due`) and by hand (`flk check --host`);
@@ -693,6 +729,23 @@ G numbers lazyflk's docs refer to). Newer work is in `git log`.
 
 ### Machines
 
+- [x] **Deploy hooks where the command was typed** (gamebus #5;
+  designed 2026-12-02, built 2026-12-05). `[deploy] local_before` and
+  `local_after` run on the host `flk deploy` is typed at, around the
+  whole deploy: in `cmd_deploy` for a local app (not when the deploy
+  arrived from another host, `FLK_ORIGIN`), in `run_on_peer` around
+  `Peer.run` for a remote one. Named `local_*`, not `before`/`after`:
+  next to `before_roll` nobody would guess which host. Decided for the
+  design's open points: the result is `succeeded` or `failed` only (a
+  sender knows a remote deploy's exit code, not whether a machine went
+  back; `machine.rolled_back` in the events says that, with a reason);
+  `FLK_RELEASE` is the app's current release at that moment, which the
+  sender asks the peer for (`status --json`), so it is the new one only
+  after a success; a killed flk runs no `local_after`, and the docs say
+  a hold needs its own timeout. Tests: `40-deploys`
+  test_local_hooks_run_around_the_deploy, `09-remote`
+  test_local_hooks_around_a_deploy_sent_away, `48-remote`
+  test_local_hooks_run_here_not_on_the_peer.
 - [x] **Releases and boots record their guest kernel** (2026-11-22).
   One kernel serves the host, and `flk setup` replaces it: every
   machine then boots the new one at its next start, and nothing said
