@@ -107,6 +107,18 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Machine snapshots (branch `snapshot-design`, 2026-12-08).** To
+  tell lazyflk, gamebus and flkforge: a machine's `state` (and
+  `desired_state`) can be `suspended`: no process, a snapshot to go on
+  from. `machine list/status --json` and `context --json` machines have
+  `snapshot` (`{ at, bytes, apparent_bytes, fits, why }` or null) and
+  `resumed_at`. New commands: `flk machine suspend [ID...] [--json]`,
+  `flk machine start ID --cold`, `flk stop-all --suspend`. Events:
+  `machine.suspended` (the machine is down: `reason`, `secs`, `bytes`),
+  then `machine.resumed` with `from: "snapshot"` (it is up again; not
+  the end of a backup's pause, which has no `from`), or
+  `machine.resume_failed`. gamebus: a suspend is "offline", a resumed
+  from a snapshot is "online" without a boot.
 - [ ] **A line between history and live in `events --follow --json`
   (on main e589365, 2026-12-07; asked by gamebus #7).** To
   tell lazyflk: its follower (`events --all --json --follow`) now gets

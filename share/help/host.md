@@ -37,7 +37,28 @@ its own downloads (`flk setup`), not the distro's.
 **Reboots.** Machines stop gracefully at shutdown and come back at boot
 (the services above). `flk stop-all` / `flk resume` do the same by hand.
 
-**Things that stop machines.** `flk stop-all`, `flk stop`, stopping or
+**Suspend instead of stop.** A stop and a boot cost every app its own
+start-up (a world loading, a JVM warming). With `[flk] on_host_stop =
+"suspend"` in an app's flk.toml (then a deploy), `flk stop-all` writes
+its machines' memory to disk and `flk resume` goes on from there: the
+app never notices more than a freeze and a clock that jumped. That
+covers a reboot, a restart of `flk-tmux.service` by needrestart, and
+`flk stop-all --suspend` by hand before maintenance (every machine,
+whatever its app says). What to know:
+- it needs `memory_mb` of free disk per machine in flk's state dir, and
+  a release built by flk 0.11 or later; a machine that can't be
+  suspended is stopped the usual way and `stop-all` says why;
+- players and other clients are disconnected, as by any network cut,
+  and the app must reconnect what it holds itself (Steam, a bridge):
+  try an app with `flk machine suspend ID`, wait some minutes, `flk
+  machine start ID`, before giving it the key;
+- a snapshot is tied to this host and its Firecracker: after `flk
+  setup` replaced Firecracker a suspended machine can't go on, and
+  `flk resume` leaves it suspended and says so (`flk machine start ID
+  --cold` boots it from its disks);
+- not for machines with `huge_pages`.
+
+**Things that stop machines.** `flk stop-all` (or suspend them, above), `flk stop`, stopping or
 restarting the services above, `tmux -L flk kill-server`, killing
 firecracker processes, a reboot without the services, and a `stop`-mode
 backup (for the copy only).

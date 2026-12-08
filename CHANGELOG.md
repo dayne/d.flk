@@ -26,6 +26,37 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+### Added
+
+- Machine snapshots: `flk machine suspend ID` writes a running
+  machine's memory to disk and ends its process; `flk machine start ID`
+  loads it and the guest goes on where it was paused, in under a second,
+  with its clock set. `--cold` on start drops the snapshot and boots.
+  A snapshot is never dropped quietly: `machine stop`, `deploy`,
+  `secrets set` and `machine destroy` resume a suspended machine first
+  and stop it gracefully, its volumes and root disk can't be written,
+  and a snapshot that can't be loaded makes `start` refuse and say why.
+  Not for `huge_pages`. `flk help --all`, Mental model.
+- `[flk] on_host_stop = "suspend"`: `flk stop-all` (the host shutting
+  down, flk's units restarted) suspends the app's machines and `flk
+  resume` goes on from the snapshots. `flk stop-all --suspend` does it
+  for every machine once. A machine that can't be suspended is stopped
+  as before. `flk help host`, "Suspend instead of stop".
+- JSON: a machine's `state` and `desired_state` can be `suspended`;
+  machines have `snapshot` (`{ at, bytes, apparent_bytes, fits, why }`
+  or null) and `resumed_at`. Events: `machine.suspended` (`reason`,
+  `secs`, `bytes`), `machine.resume_failed`, and `machine.resumed` with
+  `from: "snapshot"` and `away_secs`. Backups of a suspended machine's
+  volume have `mode` `suspended`. Tools that treat every state other
+  than `started` as "stopped" need no change; ones that list the states
+  do.
+
+### On the host
+
+- Apps get the agent that snapshots need at their next deploy. Until
+  then `flk machine suspend` refuses for them and `stop-all` stops them
+  as before.
+
 ## 0.10.0 (2026-12-08)
 
 Backups kept by day and week beside the newest ones; a follower of

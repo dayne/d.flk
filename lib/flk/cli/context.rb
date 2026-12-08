@@ -179,7 +179,17 @@ module Flk
         st["no machines; flk deploy (or flk scale count 1)", "setup"]
       end
       ms.reject(&:running?).each do |m|
-        if m.h.dig("restarts", "gave_up_at")
+        if m.suspended?
+          why = Snapshot.unfit(m)
+          if why
+            st["machine #{m.id} [#{m.name}] is suspended and its snapshot can't be used (#{why}); " \
+               "boot it from its disks: flk machine start #{m.id} --cold", "problem", machine: m.id]
+          elsif m.desired_state == "started"
+            st["machine #{m.id} [#{m.name}] is suspended (stop-all) and should be running; bring it back: flk resume", "problem", machine: m.id]
+          else
+            st["machine #{m.id} [#{m.name}] is suspended; go on from its snapshot: flk machine start #{m.id}", "stopped", machine: m.id]
+          end
+        elsif m.h.dig("restarts", "gave_up_at")
           st["machine #{m.id} [#{m.name}] kept failing; its restart policy gave up after " \
              "#{m.h.dig('restarts', 'count')} restarts: flk logs -i #{m.id} --no-tail, fix, then flk machine start #{m.id}", "problem", machine: m.id]
         elsif m.desired_state == "started"
