@@ -469,6 +469,9 @@ module Flk
     #   settle = seconds between the pre hooks and the copy (default 5): the
     #     guest writes its cached data out within about a second
     #   keep = backups to keep of each volume (else host backup_keep, else 7)
+    #   keep_daily, keep_weekly = beside those, the newest good backup of
+    #     each of this many days / weeks that have one (else the host's
+    #     backup_keep_daily / backup_keep_weekly, else 0)
     BACKUP_MODES = %w[stop live pause].freeze
 
     def backup
@@ -484,9 +487,10 @@ module Flk
       bd = b["before_deploy"]
       raise Error, "[flk.backup] before_deploy is true or false" unless [nil, true, false].include?(bd)
       { "mode" => mode, "settle" => Integer(b["settle"] || 5),
-        "keep" => b["keep"] && Integer(b["keep"]), "verify" => verify, "changed" => changed, "before_deploy" => bd == true }.merge(hooks)
+        "keep" => b["keep"] && Integer(b["keep"]), "keep_daily" => b["keep_daily"] && Integer(b["keep_daily"]),
+        "keep_weekly" => b["keep_weekly"] && Integer(b["keep_weekly"]), "verify" => verify, "changed" => changed, "before_deploy" => bd == true }.merge(hooks)
     rescue ArgumentError, TypeError
-      raise Error, "[flk.backup] settle and keep must be numbers"
+      raise Error, "[flk.backup] settle, keep, keep_daily and keep_weekly must be numbers"
     end
 
     private
@@ -517,12 +521,15 @@ module Flk
   # Settings for this host (not an app): ~/.config/flk/host.toml.
   #   backup_dir  = "/data/flk-backups"   # where flk volumes backup copies to
   #   backup_keep = 7                     # backups kept per volume
+  #   backup_keep_daily = 7               # beside those: the newest of each of
+  #   backup_keep_weekly = 4              # this many days / weeks with a backup
   #   address     = "10.47.11.3"          # the address flk tells people to use
   #   bind        = "10.47.11.3"          # forward ports only there (default
   #                                       # for apps without [flk] bind)
   #   backup_copy_to   = "/mnt/usb/flk" or "user@nas:/srv/flk"  # after each
   #                                       # backup, copy it there too
-  #   backup_copy_keep = 7                # copies kept there per volume
+  #   backup_copy_keep = 7                # copies kept there per volume (and
+  #                                       # backup_copy_keep_daily, _weekly)
   #   backup_copy_warn_days = 8           # doctor warns when the newest copy is older
   #   backup_warn_days = 2                # doctor warns when a backed-up volume has
   #                                       # no backup that recent (unset: not checked)
@@ -540,16 +547,17 @@ module Flk
     # (else a test run would move every app's ports; see port_settings).
     HOST_FILE = File.join(ENV["XDG_CONFIG_HOME"] || File.join(Dir.home, ".config"), "flk", "host.toml")
     PATH = ENV["FLK_HOST_CONFIG"] || HOST_FILE
-    KEYS = %w[backup_dir backup_keep address bind backup_copy_to backup_copy_keep backup_copy_warn_days
-              backup_warn_days disk_warn_percent name peers].freeze
-    NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650 }.freeze
+    KEEP_TIERS = %w[backup_keep_daily backup_keep_weekly backup_copy_keep_daily backup_copy_keep_weekly].freeze
+    KEYS = (%w[backup_dir backup_keep address bind backup_copy_to backup_copy_keep backup_copy_warn_days
+               backup_warn_days disk_warn_percent name peers] + KEEP_TIERS).freeze
+    NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650 }.merge(KEEP_TIERS.to_h { [_1, 0..3650] }).freeze
     # What each setting holds: string, number (a whole one), list (one
     # string, or several: KEY=A,B) or table. `flk config set` writes all
     # but tables, which are edited in the file. Tools build their settings
     # forms from this (flk help --all --json, host_keys).
     TYPES = { "backup_dir" => "string", "backup_keep" => "number", "address" => "string", "bind" => "list",
               "backup_copy_to" => "string", "backup_copy_keep" => "number", "backup_copy_warn_days" => "number",
-              "backup_warn_days" => "number", "disk_warn_percent" => "number", "name" => "string", "peers" => "table" }.freeze
+              "backup_warn_days" => "number", "disk_warn_percent" => "number", "name" => "string", "peers" => "table" }.merge(KEEP_TIERS.to_h { [_1, "number"] }).freeze
     SETTABLE = KEYS.reject { TYPES[_1] == "table" }.freeze
     TABLES = (KEYS - SETTABLE).freeze
 

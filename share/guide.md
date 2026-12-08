@@ -283,7 +283,10 @@ To ask whether this flk has a setting, look for its `key` (such as
   `{ console = "LINE", wait = "REGEX", timeout = 60 }` typed into the app's
   stdin. `post` hooks run even if the backup failed. `settle` (default 5):
   seconds between `pre` and the copy, for the guest to write out its cache.
-  `keep`: backups per volume. `verify`: a host command that checks a
+  `keep`: backups per volume, the newest ones. `keep_daily`,
+  `keep_weekly`: beside those, the newest good backup of each of that
+  many days, and weeks, that have one (0, the default: none; `flk help
+  operate`, "A longer history"). `verify`: a host command that checks a
   backup after e2fsck (by `flk volumes backup` and `flk volumes verify`),
   run in the flk.toml's directory with `FLK_BACKUP` (the image file),
   `FLK_APP`, `FLK_VOLUME` and `FLK_BACKUP_REASON` (`backup`,

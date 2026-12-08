@@ -12,7 +12,7 @@ there). This index keeps them in view. At the start of a flk session, read
 every `~/*/BUGS.flk.md` "Open" section and update this list. When one is
 fixed, set its `Status: fixed in <commit>: ...` line in the app's file (the
 workflow in its header), and the app's owner confirms. Last checked
-2026-12-05.
+2026-12-06.
 
 | Report | Title | Where it's planned |
 |---|---|---|
@@ -34,9 +34,10 @@ workflow in its header), and the app's owner confirms. Last checked
 | gamebus #1 | Backup events with fields, not only a sentence | done, on main 4d0e0dd: keys beside `detail` on the backup events (`volume`, `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`; `step` on a failure); no `timer` reason (flk has no timer); gamebus to confirm |
 | gamebus #2 | A stop that says why | done, on main 4d0e0dd: `reason` on `machine.stopped` and the start-side events; gamebus to confirm |
 | gamebus #3 | A follower of another host that notices the host is gone | done, on main 4d0e0dd: ServerAlive options on flk's ssh; a killed flk ends its ssh. Not tried on a real outage |
-| gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping not built: its own request); gamebus to confirm |
+| gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping: branch `backup-tiers`); gamebus to confirm |
 | gamebus #5 | A deploy hook that runs where `flk deploy` was typed | done, on main 14d3109: `[deploy] local_before` / `local_after`, `--no-local-hooks`; results are `succeeded` and `failed` (no `rolled_back`); gamebus to confirm |
 | gamebus #6 | The hub sets `FLK_SSH` to share one ssh connection: keep it working, or document a way to add ssh options | done, on main 18c0458: `FLK_SSH` is documented as supported (guide, `flk help remote`) and tested with options, for ssh and rsync; no `FLK_SSH_OPTS` or host.toml key; gamebus to confirm |
+| gamebus #7 | `events -f --since`: say where the backlog ends and live begins | open (2026-12-05, not urgent): wants one marker line (`--json`: a type no real event has) between backlog and live, also with an empty backlog |
 | enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
 | minecraft #11 | Backup-age warnings for an app that skips backups on purpose | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its option b; no per-app override); minecraft to confirm |
 | valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its job runs `--if-changed`; no rule without a job); valheim to confirm |
@@ -106,6 +107,14 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Backups kept by day and week (branch `backup-tiers`,
+  2026-12-06).** Additive, to tell lazyflk: `volumes backups --json`
+  rows have `kept_as` (`["last", "daily", "weekly"]`, those that apply;
+  empty: pruned at the next backup). New host keys
+  (`backup_keep_daily`, `backup_keep_weekly`, `backup_copy_keep_daily`,
+  `backup_copy_keep_weekly`: numbers, 0 to 3650) arrive through
+  `host_keys`; new flk.toml keys `[flk.backup] keep_daily`,
+  `keep_weekly` through the config keys.
 - [ ] **Host keys with types (on main 5e9745d, 2026-12-05;
   asked by lazyflk).** Additive, to tell lazyflk: `flk help --all
   --json` has `host_keys`: `[{ name, type (string, number, list,

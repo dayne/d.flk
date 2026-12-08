@@ -404,3 +404,73 @@ test_age_checks_count_from_the_last_look() {
   assert_eq pass "$(status_of backup_copies)" "the job runs again"
   set_changed ''; host_conf
 }
+
+# Tiers beside keep: the newest of each day and week that has a backup.
+# Made-up old files (a backup is known by its name); days in UTC here.
+old_backups() { # DIR STAMP...
+  local d=$1 s; shift; mkdir -p "$d"
+  for s; do : >"$d/tier-${s}Z.ext4"; done
+}
+stamps() { ls "$1" | sed -n 's/^tier-\(2025[0-9T]*\)Z\.ext4$/\1/p' | paste -sd' '; }
+
+test_keep_daily_and_weekly() {
+  flk volumes create tier --size 1 >/dev/null || fail "volume create"
+  local d="$BK/$APP/tier" out
+  # Mon 3 Mar (two), Tue 4, Wed 5 (two); the week after: Wed 12 (two), Thu 13
+  old_backups "$d" 20250303T010000 20250303T230000 20250304T100000 20250305T080000 20250305T120000 \
+    20250312T090000 20250312T093000 20250313T090000
+  echo '{"check":"errors"}' >"$d/tier-20250305T120000Z.json" # never the one a week keeps
+  out=$(TZ=UTC flk volumes backup tier --keep 2 --keep-daily 3 --keep-weekly 3 2>&1) || fail "backup failed: $out"
+  assert_contains "$out" "pruned 5 old backups (keeping the last 2, one a day for 3 days, one a week for 3 weeks)"
+  # last 2: the new one, 13th. days: today, 13th, 12th's newest. weeks: this one, the 13th's, the 5th's good one
+  assert_eq "20250305T080000 20250312T093000 20250313T090000" "$(stamps "$d")" "what stayed"
+  [[ ! -e $d/tier-20250305T120000Z.json ]] || fail "a pruned backup's record stayed"
+
+  toml_append '[flk.backup]' '  keep = 2' '  keep_daily = 3' '  keep_weekly = 3'
+  out=$(TZ=UTC flk volumes backups tier --json) || fail "backups --json"
+  assert_eq "last,daily,weekly|last,daily,weekly|daily|weekly" \
+    "$(ruby -rjson -e 'puts JSON.parse($stdin.read).map { _1["kept_as"].join(",") }.join("|")' <<<"$out")" "kept_as, newest first"
+  assert_contains "$(TZ=UTC flk volumes backups tier)" "KEPT AS"
+  # with flk.toml's numbers and no options: nothing more goes, and a
+  # second backup today takes the first one's place in the tiers
+  sleep 1
+  out=$(TZ=UTC flk volumes backup tier 2>&1) || fail "second backup: $out"
+  assert_eq "20250305T080000 20250312T093000 20250313T090000" "$(stamps "$d")" "the old ones after a second backup today"
+  assert_eq 5 "$(ls "$d" | grep -c '\.ext4$')" "today's two (the last 2) and the three old ones"
+  sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"
+  [[ $(flk volumes backups tier) != *"KEPT AS"* ]] || fail "KEPT AS shown without tiers"
+
+  # a day is the host's day: 07:00Z on the 12th is still the 11th in Anchorage
+  assert_eq "a b" "$(TZ=America/Anchorage ruby -I "$FLK_SRC/lib" -r flk -e '
+    k = Flk::Backup.policy(1, 2, 0)
+    n = { "a" => "tier-20250312T200000Z.ext4", "b" => "tier-20250312T070000Z.ext4", "c" => "tier-20250312T060000Z.ext4" }
+    puts n.select { |_, f| Flk::Backup.kept(n.values, k).key?(f) }.keys.join(" ")')" "days by local time"
+  flk volumes destroy tier >/dev/null
+}
+
+test_copies_follow_the_host_tiers() {
+  flk volumes create tier --size 1 >/dev/null || fail "volume create"
+  local off="$WORK/off-tier-$RUN_ID" out
+  old_backups "$off/$APP/tier" 20250312T090000 20250312T093000 20250313T090000
+  host_conf "backup_copy_to = \"$off\"" "backup_copy_keep = 1" "backup_copy_keep_daily = 2"
+  out=$(TZ=UTC flk volumes backup tier 2>&1) || fail "backup failed: $out"
+  assert_contains "$out" "pruned 2 old copies there (keeping the last 1, one a day for 2 days)"
+  assert_eq "20250313T090000" "$(stamps "$off/$APP/tier")" "the old copy that stayed"
+  assert_eq 2 "$(ls "$off/$APP/tier" | grep -c '\.ext4$')" "copies there"
+  host_conf
+  rm -rf "$off"; flk volumes destroy tier >/dev/null
+}
+
+test_tier_numbers_are_checked() {
+  local out
+  out=$(flk volumes backup data --keep-daily -1 2>&1) && fail "took --keep-daily -1"
+  assert_contains "$out" "can't be less than 0"
+  out=$(flk volumes backup data --keep 0 2>&1) && fail "took --keep 0"
+  assert_contains "$out" "keep must be at least 1"
+  out=$(flk config set backup_keep_weekly=-2 2>&1) && fail "config set took -2"
+  assert_contains "$out" "from 0 to 3650"
+  toml_append '[flk.backup]' '  keep_daily = "many"'
+  out=$(flk volumes backup data 2>&1) && { sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"; fail "took keep_daily = \"many\""; }
+  sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"
+  assert_contains "$out" "keep_daily and keep_weekly must be numbers"
+}

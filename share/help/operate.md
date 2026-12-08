@@ -175,7 +175,7 @@ checks the values; `flk config show --host` prints the file.)
 
 Then `flk volumes backup` copies all of the app's volumes there (sparse:
 only used space), checks each copy with e2fsck, and deletes the oldest past
-`keep`. By default the machine is stopped for the copy and started again
+`keep` (one a day or a week can stay longer: "A longer history" below). By default the machine is stopped for the copy and started again
 (seconds to minutes of downtime, by size); `[flk.backup]` in flk.toml can
 copy while it runs instead, with hooks that make the app save and pause
 writing (`flk help --all`, Config). `flk volumes backups` lists them;
@@ -285,6 +285,29 @@ A skip marks the newest backup as still current, and `flk doctor`'s
 backup-age warnings count from that, so they stay quiet through a quiet
 month and still show a job that died. If that backup's copy to
 `backup_copy_to` is missing, the skipping run makes it.
+
+**A longer history.** `keep` counts backups, not days: three deploys
+with `before_deploy` backups in one afternoon push three nights out of
+it. To hold on to older days with few files, add tiers beside it, in
+flk.toml for one app or in host.toml for all:
+
+    [flk.backup]                  # host.toml: backup_keep = 3,
+      keep = 3                    #   backup_keep_daily = 7,
+      keep_daily = 7              #   backup_keep_weekly = 4
+      keep_weekly = 4
+
+That keeps the newest 3 whatever they are, the newest backup of each of
+the last 7 days that have one, and the newest of each of the last 4
+weeks that have one: at most 12 files (the newest is in all three). A
+day or a week without a backup (a quiet one, with `--if-changed`) uses
+no slot, so the history reaches further back, not less far. Days are
+this host's days and weeks start on Monday. A backup whose check or
+verify failed is never the one a day or week keeps. `flk volumes
+backups` then says what each is kept as. The copies at `backup_copy_to`
+follow the host's numbers (`backup_copy_keep_daily`,
+`backup_copy_keep_weekly`, else the `backup_keep_*` ones), not the
+app's. There are no monthly or yearly tiers: copy a backup you want for
+good somewhere flk doesn't prune.
 
 Machines deployed before flk had `live` backups write their cache out
 lazily (up to 35s): redeploy them, or use `settle = 35` until then.

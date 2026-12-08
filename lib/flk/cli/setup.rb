@@ -439,10 +439,9 @@ module Flk
     # what flk's backups there take now.
     def backup_space_check(record, root)
       free = Backup.free_bytes(root)
-      host_keep = Backup.keep(nil)
       now = 0
       steady = App.all.sum do |a|
-        keep = ((config_for(a.name)&.backup || {})["keep"] rescue nil) || host_keep
+        keep = Backup.keep((config_for(a.name)&.backup rescue nil)).most
         a.volumes.sum do |v|
           bs = Backup.list(root, a.name, v)
           now += bs.sum { _1["bytes_used"] }
@@ -455,7 +454,7 @@ module Flk
               "#{Backup.gb(free)} free; #{%w[xfs btrfs].include?(fs) ? "#{fs}: copies of volumes on it are instant" : "full copies (#{fs || '?'} has no reflinks)"}"
       if steady > room * 0.9
         record["backup_space", "#{label}: that's tight (#{(100.0 * steady / room).round}% of #{Backup.gb(room)})", "warn",
-               "lower backup_keep / [flk.backup] keep, or give #{root} more space"]
+               "lower backup_keep / [flk.backup] keep (or their _daily, _weekly), or give #{root} more space"]
       else
         record["backup_space", label, "pass", nil]
       end

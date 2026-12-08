@@ -52,7 +52,8 @@ backup (for the copy only).
   rollback until the next deploy) and every base image (the next build
   downloads them again). To prune the rest of the store:
   `podman image prune -a --filter label!=flk.app`.
-- Backups: `backup_dir`, `backup_keep` and `backup_copy_to` in
+- Backups: `backup_dir`, `backup_keep` (with `backup_keep_daily`,
+  `backup_keep_weekly`) and `backup_copy_to` in
   `~/.config/flk/host.toml` (`flk config set`); `flk apps prune --backups`
   removes those of destroyed apps.
 
