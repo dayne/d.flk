@@ -159,9 +159,10 @@ flkforge about each one with the commit and its JSON, as with lazyflk.
   0.1.0 to 0.5.0 were named afterwards (history.md); 0.6.0 was the
   first release, 0.7.0 came 2026-11-24 (the guest kernel on record,
   host checks, disk checks), 0.8.0 on 2026-11-25 (an app on another
-  host), and flk is 0.9.0 since 2026-12-05 (the install for a user
-  without sudo, deploy hooks, backups that skip quiet days, events with
-  fields).
+  host), 0.9.0 on 2026-12-05 (the install for a user without sudo, deploy
+  hooks, backups that skip quiet days, events with fields), and flk is
+  0.10.0 since 2026-12-08 (backups kept by day and week, the
+  `follow.live` line).
 - Machine snapshots (Firecracker snapshot/restore): nothing blocks it.
 - Done (2026-11-22, main `ce7cf79`): each release and boot
   records its guest kernel (history.md, Machines). Per-app kernels

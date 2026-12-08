@@ -26,6 +26,11 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.10.0 (2026-12-08)
+
+Backups kept by day and week beside the newest ones; a follower of
+events is told where its history ends. Nothing to run on the host.
+
 ### Added
 
 - Backups kept by day and week, beside the newest N: `[flk.backup]
