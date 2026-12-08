@@ -453,6 +453,7 @@ test_copies_follow_the_host_tiers() {
   local off="$WORK/off-tier-$RUN_ID" out
   old_backups "$off/$APP/tier" 20250312T090000 20250312T093000 20250313T090000
   host_conf "backup_copy_to = \"$off\"" "backup_copy_keep = 1" "backup_copy_keep_daily = 2"
+  sleep 1 # the test before made a backup named tier-NOW: not two in one second
   out=$(TZ=UTC flk volumes backup tier 2>&1) || fail "backup failed: $out"
   assert_contains "$out" "pruned 2 old copies there (keeping the last 1, one a day for 2 days)"
   assert_eq "20250313T090000" "$(stamps "$off/$APP/tier")" "the old copy that stayed"
