@@ -75,14 +75,28 @@ module Flk
 
     # Graceful, in parallel (each gets its kill_timeout), and remembering
     # they should run: what the host does at shutdown.
-    def cmd_stop_all(_args, _o)
+    #
+    # A machine whose app says on_host_stop = "suspend" (or any, with
+    # --suspend) is suspended instead, and stopped the usual way when
+    # that can't be done: going down must not fail on it.
+    def cmd_stop_all(_args, o)
       todo = lifecycle_machines.select(&:running?)
       return puts("Nothing running") if todo.empty?
       puts "==> Stopping #{todo.size} machine#{'s' if todo.size > 1} (flk resume brings them back)"
       todo.map do |m|
         Thread.new do
-          Events.because(host_or("stop-all")) { VM.stop(m, keep_desired: true, sync_ports: false) }
-          puts "  #{m.app.name}: #{m.id} [#{m.name}] stopped"
+          Events.because(host_or("stop-all")) do
+            if o[:suspend] || m.config["on_host_stop"] == "suspend"
+              begin
+                info = VM.suspend(m, keep_desired: true, sync_ports: false)
+                next puts("  #{m.app.name}: #{m.id} [#{m.name}] suspended (#{Backup.gb(info['bytes'].to_i)} of memory on disk)")
+              rescue Error => e
+                puts Util.yellow("  #{m.app.name}: #{m.id} [#{m.name}] not suspended, stopping it instead: #{e.message}")
+              end
+            end
+            VM.stop(m, keep_desired: true, sync_ports: false)
+            puts "  #{m.app.name}: #{m.id} [#{m.name}] stopped"
+          end
         rescue StandardError => e
           warn "  #{m.app.name}: #{m.id} [#{m.name}]: #{e.message}"
         end

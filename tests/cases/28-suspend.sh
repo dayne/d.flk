@@ -105,3 +105,68 @@ test_suspend_refuses_and_the_machine_runs_on() {
   assert_contains "$out" "it isn't running"
   flk machine start "$m" >/dev/null; wait_mc 60
 }
+
+# stop-all and resume: what flk's units run when the host goes down and
+# comes up, and when needrestart restarts flk-tmux.service.
+test_stop_all_suspends_on_request_and_resume_goes_on() {
+  local m boots out; m=$(machine_id); boots=$(mcq flk.boots)
+  out=$(flk -a "$APP" stop-all) || fail "stop-all failed: $out"
+  assert_contains "$out" "] stopped" "without the key, a stop"
+  assert_eq stopped "$(machine_state)"
+  flk -a "$APP" resume >/dev/null; wait_mc 60
+  assert_eq $((boots + 1)) "$(mcq flk.boots)" "a stop and a boot"
+
+  out=$(flk -a "$APP" stop-all --suspend) || fail "stop-all --suspend failed: $out"
+  assert_contains "$out" "] suspended"
+  assert_eq suspended "$(machine_state)"
+  assert_eq started "$(mjson desired_state)" "to be brought back"
+  assert_eq stop-all "$(ev_field machine.suspended reason)"
+  out=$(flk -a "$APP" resume) || fail "resume failed: $out"
+  assert_contains "$out" "resumed from its snapshot"
+  wait_mc 5
+  assert_eq $((boots + 1)) "$(mcq flk.boots)" "no boot"
+  assert_eq resume "$(ev_field machine.resumed reason)"
+}
+
+test_on_host_stop_suspend_in_flk_toml() {
+  local out boots
+  toml_append '' '[flk]' '  on_host_stop = "bogus"'
+  out=$(flk deploy 2>&1) && fail "took on_host_stop = bogus"
+  assert_contains "$out" 'must be "stop" or "suspend"'
+  sed -i 's/on_host_stop = "bogus"/on_host_stop = "suspend"/' "$APP_DIR/flk.toml"
+  flk deploy >/dev/null || fail "deploy failed"; wait_mc 60
+  boots=$(mcq flk.boots)
+  out=$(flk -a "$APP" stop-all) || fail "stop-all failed: $out"
+  assert_contains "$out" "] suspended"
+  # a snapshot that can't be used when the host comes up: it stays
+  # suspended, and says so; nobody chose to lose its memory
+  touch "$(flk volumes list --json | json_get 0.path)"
+  out=$(flk -a "$APP" resume 2>&1) && fail "resume passed with a snapshot that doesn't fit"
+  assert_contains "$out" "stays suspended"
+  assert_eq suspended "$(machine_state)"
+  assert_contains "$(ev_field machine.resume_failed detail)" "was written since the snapshot"
+  flk machine start "$(machine_id)" --cold >/dev/null || fail "--cold failed"; wait_mc 60
+  # and the usual way
+  flk -a "$APP" stop-all >/dev/null || fail "stop-all failed"
+  out=$(flk -a "$APP" resume) || fail "resume failed: $out"
+  assert_contains "$out" "resumed from its snapshot"
+  wait_mc 5
+  assert_eq $((boots + 1)) "$(mcq flk.boots)" "one boot (the cold one) since the deploy"
+}
+
+# deploy, secrets set and destroy meet a suspended machine: resumed, stopped
+# gracefully (its world saved), then their own work.
+test_deploy_and_destroy_resume_first() {
+  local m saves; m=$(machine_id); saves=$(mcq flk.saves)
+  suspend >/dev/null || fail "suspend failed"
+  flk secrets set SNAP=1 >/dev/null || fail "secrets set failed on a suspended machine"
+  wait_mc 60
+  assert_eq $((saves + 1)) "$(mcq flk.saves)" "secrets set: saved before the restart"
+  suspend >/dev/null || fail "suspend failed"
+  flk deploy >/dev/null || fail "deploy failed on a suspended machine"
+  wait_mc 60
+  assert_eq $((saves + 2)) "$(mcq flk.saves)" "deploy: saved before the update"
+  suspend >/dev/null || fail "suspend failed"
+  flk machine destroy "$m" >/dev/null || fail "destroy failed on a suspended machine"
+  assert_eq 0 "$(machine_count)"
+}

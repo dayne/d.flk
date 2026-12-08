@@ -135,6 +135,22 @@ module Flk
       v
     end
 
+    # [flk] on_host_stop: what `flk stop-all` (the host going down, or
+    # flk's units restarted) does to this app's machines. "stop"
+    # (default): a graceful stop, and a boot at `flk resume`. "suspend":
+    # a snapshot (Snapshot), so resume goes on where it was; a machine
+    # that can't be suspended is stopped as before.
+    HOST_STOPS = %w[stop suspend].freeze
+
+    def on_host_stop
+      v = data.dig("flk", "on_host_stop") || "stop"
+      raise Error, "[flk] on_host_stop must be \"stop\" or \"suspend\" (got '#{v}')" unless HOST_STOPS.include?(v)
+      if v == "suspend" && huge_pages
+        raise Error, "[flk] on_host_stop = \"suspend\" doesn't go with huge_pages: a snapshot of huge pages can't be loaded from a file"
+      end
+      v
+    end
+
     # fly's [[restart]]: what happens when the app exits on its own (not
     # when flk stops it). "on-failure" (default): restart after a non-zero
     # exit or a crash; "always": after any exit; "never" (or "no"): stay
@@ -453,7 +469,8 @@ module Flk
         "checks" => checks,
         "huge_pages" => huge_pages,
         "internal_hosts" => internal_hosts,
-        "log_max_mb" => log_max_mb
+        "log_max_mb" => log_max_mb,
+        "on_host_stop" => on_host_stop
       }
     end
 

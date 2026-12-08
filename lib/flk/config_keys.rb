@@ -102,6 +102,7 @@ module Flk
       ["flk", "bind", "list", nil, "Forward this app's host ports only on these host addresses (one, a list, or \"all\").", :flk],
       ["flk", "rootfs_extra_mb", "integer", 512, "Free space on / beyond the image's files, in MB; applies at the next deploy.", :flk],
       ["flk", "log_max_mb", "integer", nil, "Size in MB at which each machine's console.log rotates to console.log.1 (default: the host's FLK_LOG_MAX_MB, 10); a machine keeps up to twice this. Applies at the next deploy.", :flk],
+      ["flk", "on_host_stop", "string", "stop", "What flk stop-all does to the app's machines when the host goes down or flk's units restart: \"stop\" (graceful stop, a boot at flk resume) or \"suspend\" (memory to disk; flk resume goes on where it was, in under a second). Not with huge_pages. Applies at the next deploy.", :flk],
       ["flk", "keep_releases", "integer", 2, "Release images kept for flk releases rollback.", :flk],
       ["flk", "internal_hosts", "boolean", false, "APP.internal names for this host's machines, in /etc/hosts.", :flk],
       ["flk", "stdin", "string", "console", "The app's stdin: console (what flk console types) or null (/dev/null).", :flk],
