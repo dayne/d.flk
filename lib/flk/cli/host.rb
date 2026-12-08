@@ -61,6 +61,10 @@ module Flk
       rescue AlreadyRunning # a restart policy's revive got there first (at boot)
         puts "  #{Util.green('✔')} #{m.app.name}: #{m.id} [#{m.name}] already running"
         true
+      rescue SnapshotUnfit => e # nobody to ask: it stays suspended, its state isn't thrown away here
+        Events.machine("machine.resume_failed", m, e.message)
+        warn Util.red("  ✘ #{m.app.name}: #{m.id} [#{m.name}] stays suspended: #{e.message}")
+        false
       rescue Error => e
         warn Util.red("  ✘ #{m.app.name}: #{m.id} [#{m.name}]: #{e.message}")
         false

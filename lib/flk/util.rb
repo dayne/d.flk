@@ -36,6 +36,8 @@ module Flk
   # VM.start found the machine running: someone else started it first.
   # flk resume and restart-policy revives treat it as done.
   class AlreadyRunning < Error; end
+  # A suspended machine whose snapshot can't be loaded: never dropped quietly.
+  class SnapshotUnfit < Error; end
 
   ROOT    = File.expand_path(ENV["FLK_HOME"] ||
               File.join(ENV["XDG_DATA_HOME"] || File.join(Dir.home, ".local/share"), "flk"))

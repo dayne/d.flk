@@ -96,6 +96,25 @@ module Flk
                    "(redeploy with flk deploy; building it needs Go, see flk doctor)"
     end
 
+    # One control request to the agent in m (agent/main.go: caps, sync,
+    # clock), answered with a Hash. nil: this agent has none (it is from
+    # before snapshots; a new release brings a newer one). Raises Error
+    # when the agent refuses, or can't be reached at all.
+    def control(m, op, args = {}, timeout: 30)
+      io = connect(m)
+      io.write(frame("C", JSON.generate({ "op" => op }.merge(args))))
+      return nil unless io.wait_readable(timeout) && (f = read_frame(io))
+      raise Error, "the agent in machine #{m.id} refused #{op}: #{f[1]}" if f[0] == "F"
+      JSON.parse(f[1])
+    rescue Errno::ECONNRESET, Errno::EPIPE
+      nil
+    ensure
+      io&.close
+    end
+
+    # Can m's agent do what a snapshot needs (sync before, the clock after)?
+    def snapshot_ready?(m) = (%w[sync clock] - Array(control(m, "caps", timeout: 5)&.dig("ops"))).empty?
+
     # Runs req (argv, env, tty, user, cwd) in machine m. stdin: forward
     # $stdin (else the command's stdin is closed at once). out/err: where
     # the command's output goes. Returns the exit status (128+N for a

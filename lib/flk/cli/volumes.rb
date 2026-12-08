@@ -111,8 +111,8 @@ module Flk
       v = a.volume!(args.first)
       raise Error, "pass --dir DIR or --path FILE" unless o[:dir] || o[:path]
       raise Error, "--dir and --path don't go together" if o[:dir] && o[:path]
-      if (m = volume_user(a, v))
-        raise Error, "machine #{m.id} [#{m.name}] is using #{v['name']}; stop it first: flk machine stop #{m.id}"
+      if (m = volume_holder(a, v))
+        raise Error, held_by(m, v)
       end
       src = v["path"]
       raise Error, "#{src} is missing (is its disk mounted?)" unless File.exist?(src)
@@ -126,7 +126,7 @@ module Flk
       puts "==> Moving #{v['name']} (#{Backup.gb(Backup.used_bytes(src))} used) to #{dst}"
       t0 = Time.now
       Util.with_lock do
-        raise Error, "#{v['name']} is in use again" if volume_user(a, v)
+        raise Error, "#{v['name']} is in use again" if volume_holder(a, v)
         begin
           Backup.copy(src, dst, idle: false)
           raise Error, "the copy at #{dst} isn't clean (e2fsck -n); the volume still uses #{src}" unless Backup.fsck_readonly(dst) == "clean"
@@ -162,8 +162,8 @@ module Flk
       v = a.volume!(args.first)
       size = o[:size] or raise Error, "--size GB is required"
       raise Error, "#{v['name']} is #{v['size_gb']}GB; volumes only grow (--size more than that)" unless size > v["size_gb"].to_i
-      if (m = volume_user(a, v))
-        raise Error, "machine #{m.id} [#{m.name}] is using #{v['name']}; stop it first: flk machine stop #{m.id}"
+      if (m = volume_holder(a, v))
+        raise Error, held_by(m, v)
       end
       path = v["path"]
       Util.with_lock do

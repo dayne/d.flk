@@ -11,6 +11,15 @@ module Flk
       a.machines.find { _1.id == id && _1.running? }
     end
 
+    # The machine a volume mustn't be written under: running on it, or
+    # suspended with it (its snapshot holds the filesystem's state in
+    # memory; `flk machine stop` resumes it and stops it gracefully).
+    def volume_holder(a, v)
+      id = v["attached_machine"] or return nil
+      a.machines.find { _1.id == id && (_1.running? || _1.suspended?) }
+    end
+    def held_by(m, v) = "machine #{m.id} [#{m.name}] #{m.suspended? ? 'is suspended with' : 'is using'} #{v['name']}; stop it first: flk machine stop #{m.id}"
+
     DEFAULT_BACKUP = { "mode" => "stop", "settle" => 5, "keep" => nil, "pre" => [], "post" => [] }.freeze
 
     # Copies each volume's image to the backup dir, keeping the app from
@@ -141,7 +150,9 @@ module Flk
                          "#{root} has room for about #{Backup.gb(space[:available])} (lower keep, or free space)")
       end
       m = volume_user(a, v)
-      mode = m ? plan["mode"] : "offline"
+      # a suspended machine's volume is copied as it lies, like a live
+      # copy: what the machine holds in memory isn't in it
+      mode = m ? plan["mode"] : (volume_holder(a, v) ? "suspended" : "offline")
       dst = File.join(dir, "#{v['name']}-#{Time.now.utc.strftime(Backup::STAMP)}.ext4")
       raise Error, "#{File.basename(dst)} already exists (two backups in one second); try again" if File.exist?(dst)
       puts "==> #{a.name}/#{v['name']}: #{Backup.gb(Backup.used_bytes(src))} used, " \
@@ -404,15 +415,15 @@ module Flk
       v = backup_volume!(a, args[0], allow_gone: o[:as])
       b = Backup.find!(Backup.root!(o[:to]), a.name, v, args[1])
       return restore_as(a, v, b, o) if o[:as]
-      if (m = volume_user(a, v))
-        raise Error, "machine #{m.id} [#{m.name}] is using #{v['name']}; stop it first: flk machine stop #{m.id}"
+      if (m = volume_holder(a, v))
+        raise Error, held_by(m, v)
       end
       dst = v["path"]
       Backup.room!(b["path"], File.dirname(dst))
       aside = "#{dst}.before-restore-#{Time.now.utc.strftime(Backup::STAMP)}"
       puts "==> Restoring #{v['name']} from #{b['file']} (#{Util.ago(b['created_at'])})"
       Util.with_lock do
-        raise Error, "#{v['name']} is in use again" if volume_user(a, v)
+        raise Error, "#{v['name']} is in use again" if volume_holder(a, v)
         Backup.copy(b["path"], "#{dst}.restoring")
         File.rename(dst, aside) if File.exist?(dst)
         File.rename("#{dst}.restoring", dst)

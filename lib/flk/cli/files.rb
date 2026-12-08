@@ -34,8 +34,8 @@ module Flk
     def write_volume(v)
       a = app
       Util.with_lock do
-        if (m = volume_user(a, v))
-          raise Error, "machine #{m.id} [#{m.name}] is using #{v['name']}; stop it first: flk machine stop #{m.id}"
+        if (m = volume_holder(a, v))
+          raise Error, held_by(m, v)
         end
         raise Error, "#{v['path']} is missing (is its disk mounted?)" unless File.exist?(v["path"])
         VolFS.batch!(v["path"], yield(v["path"]))

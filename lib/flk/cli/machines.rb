@@ -28,6 +28,8 @@ module Flk
         "checks" => Checks.summary(m),
         # the guest kernel of its latest boot: { version, sha256 }; null for a boot from before flk recorded it
         "kernel" => m.h["kernel"],
+        # suspended: { at, bytes, apparent_bytes, fits, why }; else null. resumed_at: this boot went on from a snapshot
+        "snapshot" => Snapshot.info(m), "resumed_at" => m.h["resumed_at"],
         "created_at" => m.created_at, "updated_at" => m.updated_at }
     end
 
@@ -37,7 +39,21 @@ module Flk
       machine_table(app)
     end
 
-    def machine_start(args, _o) = each_ref(pick_ids!("start", args)) { |m| boot(m, "Machine #{m.id} [#{m.name}] started") }
+    def machine_start(args, o) = each_ref(pick_ids!("start", args)) { |m| boot(m, "Machine #{m.id} [#{m.name}] started", cold: o[:cold]) }
+
+    # Memory to disk, process ended; `flk machine start` goes on from there.
+    def machine_suspend(args, o)
+      out = each_ref(pick_ids!("suspend", args)).map do |m|
+        info = Events.because("suspend") { VM.suspend(m) }
+        unless o[:json]
+          puts "Machine #{m.id} [#{m.name}] suspended: #{Backup.gb(info['bytes'].to_i)} of memory on disk " \
+               "(stays suspended, also after reboots, until it is started)"
+        end
+        machine_json(m)
+      end
+      return puts(JSON.pretty_generate(out)) if o[:json]
+      next_step("flk machine start #{args.join(' ')}")
+    end
     def machine_stop(args, _o)
       each_ref(pick_ids!("stop", args)) { |m| stop_machine(m) }
       next_step("flk machine start #{args.join(' ')}")
@@ -47,6 +63,8 @@ module Flk
     def stop_machine(m)
       VM.stop(m)
       puts "Machine #{m.id} [#{m.name}] stopped (stays stopped, also after reboots)"
+    rescue SnapshotUnfit => e
+      raise Error, e.message.sub("drops the snapshot and boots", "drops the snapshot and boots; then stop it")
     end
 
     def restart_machine(m)
@@ -63,6 +81,10 @@ module Flk
       m = app.machine!(args.first)
       size = o[:size] or raise Error, "--size GB is required"
       disk = m.path("rootfs.ext4")
+      if m.suspended?
+        raise Error.new("machine #{m.id} [#{m.name}] is suspended: its snapshot holds the root disk's state",
+                        next_steps: ["flk machine start #{m.id}, then flk machine extend #{m.id} --size #{size} --restart"])
+      end
       VM.restore_rootfs!(m) unless m.running?
       now = File.size(disk)
       want = size * 1024**3
@@ -381,7 +403,12 @@ module Flk
 
     def destroy_machine(m, force: false)
       raise Error, "machine #{m.id} is running; stop it or pass --force" if m.running? && !force
-      Events.because("destroy") { VM.stop(m) }
+      begin
+        Events.because("destroy") { VM.stop(m) } # a suspended one: resumed, then stopped gracefully
+      rescue SnapshotUnfit => e
+        raise Error, "#{e.message.split('. ').first}. --force destroys it anyway" unless force
+        Snapshot.drop!(m)
+      end
       SshMount.unmount_for(m.app.name, m.id).each { puts "  unmounted #{_1} (flk ssh mount)" }
       vols = m.app.volumes
       vols.each { _1["attached_machine"] = nil if _1["attached_machine"] == m.id }
@@ -397,10 +424,23 @@ module Flk
     # that can't tell anything: a udp port (../valheim.flk BUGS.flk.md #6:
     # 30s lost and a false warning on every boot), or a deploy whose health
     # checks come next (checks_follow).
-    def boot(m, msg, revive: false, event: "machine.started", checks_follow: false)
+    #
+    # A suspended machine goes on from its snapshot instead (cold: drop
+    # the snapshot and boot): the same boot, so no waiting for its port.
+    def boot(m, msg, revive: false, event: "machine.started", checks_follow: false, cold: false)
       m.h.delete("restarts") unless revive
       was = m.h["kernel"]
-      VM.start(m)
+      lost = cold && m.suspended?
+      if VM.start(m, cold: cold) == :resumed
+        away = m.h["suspended_for"]
+        Events.machine("machine.resumed", m, "from its snapshot#{", suspended for #{duration(away)}" if away}",
+                       fields: { "from" => "snapshot", "away_secs" => away }, reason: "start")
+        puts "  #{Util.green('✔')} #{msg.sub(/ (started|resumed|restarted.*)\z/, '')} resumed from its snapshot (#{m.ip})" \
+             "#{", suspended for #{duration(away)}" if away}"
+        show_ports(m)
+        return m
+      end
+      msg += " (its snapshot dropped: what was only in memory is lost)" if lost
       now = m.h["kernel"]
       # flk setup replaced the guest kernel since this machine last booted
       changed = was && now && !Kernel.same?(was, now) &&
