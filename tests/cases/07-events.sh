@@ -60,6 +60,45 @@ test_follow_sees_new_events_and_rotations() {
   assert_contains "$(cat "$out")" '"first"'
 }
 
+# gamebus #7: one line that is no event sits between the history a
+# follower starts with and what happens from then on.
+types_of() { ruby -rjson -e 'puts $stdin.each_line.map { |l| e = JSON.parse(l); e["detail"] || e["type"] }.join(" ")' <"$1"; }
+follow_to() { # FILE ARGS...: follow into FILE until killed; sets pid
+  local f=$1; shift
+  ( FLK_HOME="$EH" exec "$FLK_BIN" events --follow "$@" >"$f" ) &
+  pid=$!
+}
+
+test_follow_says_where_live_begins() {
+  local out="$WORK/live-$RUN_ID.txt" pid mark
+  emit check.passed liv "old1"; emit check.passed liv "old2"
+  follow_to "$out" -a liv --json --since 1h
+  wait_until 5 grep -q follow.live "$out" || { kill $pid; fail "no follow.live line: $(cat "$out")"; }
+  emit check.failed liv "new1"
+  wait_until 5 grep -q new1 "$out" || { kill $pid; fail "follow missed the new event"; }
+  kill $pid; wait $pid 2>/dev/null || true
+  assert_eq "old1 old2 follow.live new1" "$(types_of "$out")" "history, the line, then new"
+  mark=$(grep follow.live "$out")
+  assert_eq "at type" "$(ruby -rjson -e 'puts JSON.parse(ARGV[0]).keys.sort.join(" ")' "$mark")" "the line's keys"
+  [[ $(json_get at <<<"$mark") =~ ^20[0-9-]+T[0-9:]+\.[0-9]{3}Z$ ]] || fail "at isn't UTC with milliseconds: $mark"
+
+  # no history at all: the line still comes, and first
+  follow_to "$out" -a liv --json -n 0
+  wait_until 5 grep -q follow.live "$out" || { kill $pid; fail "no follow.live line with an empty backlog"; }
+  emit check.failed liv "new2"
+  wait_until 5 grep -q new2 "$out" || { kill $pid; fail "follow missed the new event"; }
+  kill $pid; wait $pid 2>/dev/null || true
+  assert_eq "follow.live new2" "$(types_of "$out")" "empty backlog"
+
+  # it is never stored, and plain text has no such line
+  [[ $(ev events --all --json -n 1000) != *follow.live* ]] || fail "follow.live was stored"
+  follow_to "$out" -a liv -n 1
+  wait_until 5 grep -q new2 "$out" || { kill $pid; fail "plain follow printed nothing"; }
+  kill $pid; wait $pid 2>/dev/null || true
+  [[ $(cat "$out") != *follow.live* ]] || fail "plain text has the line: $(cat "$out")"
+  ruby -I"$FLK_SRC/lib" -rflk -e 'exit(Flk::Events::TYPES.key?(Flk::Events::LIVE) ? 1 : 0)' || fail "follow.live is an event type"
+}
+
 # last: it adds to the log the tests above count
 test_detail_is_one_line() {
   mkdir -p "$EH"

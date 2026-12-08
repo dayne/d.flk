@@ -425,6 +425,9 @@ module Flk
         json: true, summary: "What happened to apps and machines: starts, stops, exits, deploys, checks, backups, ports",
         notes: ["--json prints one object per line: { at, app, machine, type, release?, detail? }; " \
                 "at is UTC with milliseconds, and --since TIME includes events at TIME (so a reconnecting reader may see one twice).",
+                "--follow --json prints one line that is no event, { at, type: \"#{Events::LIVE}\" }, after the history it starts with " \
+                "(--since, -n) and before the first new event, also when there is no history: what comes before it already " \
+                "happened, what comes after is happening now.",
                 "Types: #{Events::TYPES.keys.join(', ')}. The full list with meanings is in flk help --all.",
                 "Kept in STATE/events.jsonl (rotated at 4MB to events.jsonl.1). --follow blocks by design; stop it with Ctrl-C."] },
       { name: "files", group: "Config & data",
