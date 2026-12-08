@@ -337,6 +337,17 @@ several lines (rsync's, podman's) has them joined with " · ".
 
 {{EVENT_TYPES}}
 
+`flk events --follow --json` prints one line that is not an event:
+`{ "at", "type": "follow.live" }`, once, after the history it starts
+with (`--since TIME`, or the last `-n N`) and before the first new
+event, also when that history is empty. A tool that must treat the two
+differently (an old `machine.exited` isn't a crash now) reads one
+stream and switches at that line, without comparing `at` to its own
+clock, which for `-H HOST` is another host's. Nothing falls between:
+history and new events are read from one open file. It is never
+stored, so `flk events` without `--follow` never shows it, and the
+plain-text output has no such line.
+
 Some events carry their facts as keys of their own beside `detail`, for
 tools: read these, not the sentence, which may be reworded. A key is
 left out when it has no value; new keys may be added.

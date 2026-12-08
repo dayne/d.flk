@@ -41,6 +41,11 @@ module Flk
 
     module_function
 
+    # Not an event: the line `flk events --follow --json` prints once,
+    # after the history it starts with and before the first new event.
+    # Never stored, and no event has this type.
+    LIVE = "follow.live"
+
     def path = File.join(ROOT, "events.jsonl")
 
     # log: a file with the whole story (a failed build's output).
@@ -126,13 +131,15 @@ module Flk
     # Yields the last `backlog` matching events (all since `since`, when
     # given), then new ones as they're appended, across rotations, until
     # interrupted. History and the live part come from one open file, so
-    # nothing falls in between.
-    def follow(app: nil, since: nil, backlog: 20)
+    # nothing falls in between. `live` is called once between the two:
+    # what was yielded before it is history, what comes after is new.
+    def follow(app: nil, since: nil, backlog: 20, live: nil)
       f = File.exist?(path) ? File.open(path) : nil
       ino = f&.stat&.ino
       old = File.exist?("#{path}.1") ? File.readlines("#{path}.1") : []
       hist = (old + f&.read.to_s.lines).filter_map { parse(_1) }.select { match?(_1, app, since) }
       (since ? hist : hist.last(backlog)).each { yield _1 }
+      live&.call
       pending = +""
       emit_lines = lambda do |chunk|
         pending << chunk

@@ -37,7 +37,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | gamebus #4 | "Is this backup worth taking?" as a flk hook | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (tiered keeping: on main 2026-12-07, `keep_daily` / `keep_weekly`); gamebus to confirm |
 | gamebus #5 | A deploy hook that runs where `flk deploy` was typed | done, on main 14d3109: `[deploy] local_before` / `local_after`, `--no-local-hooks`; results are `succeeded` and `failed` (no `rolled_back`); gamebus to confirm |
 | gamebus #6 | The hub sets `FLK_SSH` to share one ssh connection: keep it working, or document a way to add ssh options | done, on main 18c0458: `FLK_SSH` is documented as supported (guide, `flk help remote`) and tested with options, for ssh and rsync; no `FLK_SSH_OPTS` or host.toml key; gamebus to confirm |
-| gamebus #7 | `events -f --since`: say where the backlog ends and live begins | open (2026-12-05, not urgent): wants one marker line (`--json`: a type no real event has) between backlog and live, also with an empty backlog |
+| gamebus #7 | `events -f --since`: say where the backlog ends and live begins | built on branch `events-live-marker`: `events --follow --json` prints `{ at, type: "follow.live" }` once between the history and new events, also with no history; nothing in plain text |
 | enshrouded #6 | Durations: accept hours (`"1h"`), and name the units in the error | done, on main 92c1bdc (`"1h"`, `"1h30m"`); enshrouded to confirm |
 | minecraft #11 | Backup-age warnings for an app that skips backups on purpose | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its option b; no per-app override); minecraft to confirm |
 | valheim #7 | A machine stopped on purpose still needs nightly backups to keep the host check quiet | done, on main afb96d6: `flk volumes backup --if-changed`, `[flk.backup] changed`, `backup.skipped`, age checks count from `checked_at` (its job runs `--if-changed`; no rule without a job); valheim to confirm |
@@ -107,6 +107,12 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **A line between history and live in `events --follow --json`
+  (branch `events-live-marker`, 2026-12-07; asked by gamebus #7).** To
+  tell lazyflk: its follower (`events --all --json --follow`) now gets
+  one line `{ "at", "type": "follow.live" }` after the backlog. It has
+  no `app` or `machine` and is no event: skip it, or draw it as the
+  "live from here" rule. Until then it shows as one odd row per start.
 - [ ] **Backups kept by day and week (on main, 2026-12-07).** Additive, to tell lazyflk: `volumes backups --json`
   rows have `kept_as` (`["last", "daily", "weekly"]`, those that apply;
   empty: pruned at the next backup). New host keys

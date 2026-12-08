@@ -38,6 +38,13 @@ so the commit named in each heading is what identifies them.
   `backup_copy_keep_daily` and `backup_copy_keep_weekly` (default: the
   `backup_keep_*` ones) and the same options on `flk volumes copy`.
   `flk help operate`, "A longer history".
+- `flk events --follow --json` prints one line that is no event,
+  `{ "at", "type": "follow.live" }`, between the history it starts with
+  (`--since`, `-n`) and the first new event, also when there is no
+  history. A reader that follows with `--since` can tell the backlog
+  from what happens now without comparing clocks. Readers that skip
+  types they don't know need no change; one that doesn't must skip this
+  one (asked by gamebus).
 - `flk volumes backups --json`: each backup has `kept_as`, a list of
   `last`, `daily`, `weekly` (empty: it goes at the next backup). The
   table shows it as a column when a tier is set.

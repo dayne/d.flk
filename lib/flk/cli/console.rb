@@ -18,7 +18,9 @@ module Flk
         end
       end
       if o[:follow]
-        Events.follow(app: name, since: since, backlog: n) { show.call(_1) }
+        # --json: one line between the history and what happens from now on
+        live = -> { puts JSON.generate("at" => Time.now.utc.iso8601(3), "type" => Events::LIVE) if o[:json] }
+        Events.follow(app: name, since: since, backlog: n, live: live) { show.call(_1) }
       else
         evs = Events.read(app: name, since: since)
         evs = evs.last(n) unless since
