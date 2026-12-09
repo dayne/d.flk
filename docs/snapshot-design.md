@@ -78,6 +78,62 @@ What it showed:
 Not measured: a machine with volumes, `flk exec` after a restore, a real
 JVM or game server, a restore after a real host reboot, huge pages.
 
+## Measured on a real server (nexus, 2026-12-08, Firecracker 1.18.0)
+
+Step 2 of the order of work. A copy of `minecraft-flk` as `flkt-mc`:
+the same image, 4 CPUs, `memory = "11gb"`, an 8G pre-touched heap, the
+world from the backup of 2026-12-07 (22GB used), Fabric with Geyser. On
+nexus, because mud had 10G of memory free and the copy takes 9.4G; its
+disk is NVMe with btrfs. No ports to the LAN and no players: the world
+ticked 256 force-loaded chunks instead (`pause-when-empty-seconds=-1`
+in the copy).
+
+| | Away 2 minutes | Away 20 minutes |
+|---|---|---|
+| Suspend, all of it | 6.9s (6.7s writing) | 6.6s (6.4s writing) |
+| Memory file on disk, of 11G | 3.0G | 4.4G |
+| `machine start` returned after | 0.26s | 0.32s |
+| First answer to a status ping, from the start | 0.31s | 0.52s |
+| Guest clock against the host's | same second | same second |
+| A TCP connection held open across it | still answered | still answered |
+| `save-all flush` after | 0.4s | 0.4s |
+| Tick time after (target 50ms) | 0.5ms, empty and paused | 1.9ms, P99 2.7ms: as before |
+| Lines in the server's log about it | none | none |
+
+For comparison: a cold boot until Geyser's last line took 18s there,
+with nobody's chunks to load, and a graceful stop 8s.
+
+What it showed:
+
+- **Minecraft doesn't notice.** No watchdog (`max-tick-time` is 60s and
+  it was away 20 minutes), no "Can't keep up", no error, no restart by
+  mc-run. Java measures ticks with the monotonic clock, which doesn't
+  move while suspended; only the wall clock jumps, and the agent sets
+  it. Uptime in the guest went on from where it was.
+- **The write takes the same time whatever the guest holds** (the file
+  is written whole, 11G in about 6.5s on that disk), so `memory_mb`
+  and the disk's speed give the suspend time. The holes decide the
+  space: a pre-touched but mostly empty heap is zeros. A server that
+  has run for days will be nearer 11G.
+- **zstd -3 made 553M of the 3.0G in 7.5s** (4 threads): as long again
+  as the suspend. Right to leave it out of version 1.
+- **A resumed machine starts small**: its Firecracker held 1G after the
+  first resume and 2.2G two minutes after the second, against 9.4G
+  before. Pages come back as they are touched.
+- **An idle TCP connection survives.** One held from the host with
+  nothing sent while away still got its answer after 20 minutes. A
+  player's client sends keep-alives and gives up after 30s, so players
+  are still disconnected; the server only learns it after the resume.
+- The volume passed `e2fsck -fn` after two suspends, the resumes and a
+  graceful stop.
+
+Not shown: players (nobody could join the copy), Bedrock clients, a
+heap filled by days of play, mud's own disk for 11G (6G took 2.7s
+there in November), and the Steam games (enshrouded, valheim,
+vintagestory, spaceengineers), which hold a session with Steam that
+may not outlive the freeze. Each wants its own copy before it gets
+`on_host_stop = "suspend"`.
+
 ## Size and write cost: gzip, zstd, or holes
 
 The memory file is the cost of this feature: `memory_mb` of disk per
@@ -310,7 +366,8 @@ use 2. It is tested per app, on a copy, before that app gets the option.
    right within a second; each "restore first" command; a changed disk
    and a changed binary refuse; `--cold` boots; no room refuses and the
    machine keeps running.
-2. **Measure a real server**: a copy of a game as a `flkt-*` app
+2. **Measure a real server** (done for minecraft, 2026-12-08: "Measured
+   on a real server"): a copy of a game as a `flkt-*` app
    (`mcshadow` is too small to tell): suspend time, holes, zstd ratio,
    and how it behaves after 2 and after 20 minutes away.
 3. **`[flk] on_host_stop = "suspend"`**: stop-all and resume, the

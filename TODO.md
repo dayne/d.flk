@@ -467,6 +467,12 @@ matches `fib daddr type local`), or only on `bind` addresses (host.toml,
   every game a cold start). Being built on branch `snapshot-design`
   (worktree `~/flk-snapshot-design`), from `docs/snapshot-design.md`:
   its "Decided" section has Dayne's answers, "Order of work" the steps.
+  Steps 1 to 3 are built and tested there. A full-size copy of minecraft
+  suspended and resumed cleanly after 2 and 20 minutes ("Measured on a
+  real server"). Left: the same trial for each Steam game before it
+  gets `on_host_stop = "suspend"` (their Steam session is the unknown),
+  a real player on a suspended server, and tests for the refusals that
+  need a full disk or an old agent.
 
 ## Guest kernels
 
