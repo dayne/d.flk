@@ -165,7 +165,7 @@ test_stats_disk_images_json() {
   local out; out=$(flk machine stats --all 1 2>&1) && fail "--all took an ID"
   flk disk --json | ruby -rjson -e 'd = JSON.parse($stdin.read)
     abort "no state_dir bytes" unless d["state_dir"]["bytes"].is_a?(Integer)
-    %w[images rootfs volumes logs external_volumes].each { |k| abort "no totals.#{k}" unless d["totals"][k]["apparent"] }
+    %w[images rootfs volumes logs snapshots external_volumes].each { |k| abort "no totals.#{k}" unless d["totals"][k]["apparent"] }
     abort "no app #{ARGV[0]}" unless d["apps"].any? { _1["app"] == ARGV[0] }' "$APP" || fail "disk --json"
   flk images --json | ruby -rjson -e 'abort "not an array" unless JSON.parse($stdin.read).is_a?(Array)' || fail "images --json"
 }

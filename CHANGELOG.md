@@ -37,6 +37,13 @@ so the commit named in each heading is what identifies them.
   and stop it gracefully, its volumes and root disk can't be written,
   and a snapshot that can't be loaded makes `start` refuse and say why.
   Not for `huge_pages`. `flk help --all`, Mental model.
+- `flk disk` has a SNAPSHOTS column (`snapshots` per app and in
+  `totals` with `--json`): the memory of suspended machines, and what a
+  resumed machine still holds of it until it stops. It is part of the
+  app's total. `flk doctor` warns about a suspended machine whose
+  snapshot can't be loaded (`snapshot:ID`), and `flk setup` refuses to
+  run while a machine is suspended: a new Firecracker couldn't load its
+  snapshot. `flk check` says "suspended" for such a machine's checks.
 - `[flk] on_host_stop = "suspend"`: `flk stop-all` (the host shutting
   down, flk's units restarted) suspends the app's machines and `flk
   resume` goes on from the snapshots. `flk stop-all --suspend` does it

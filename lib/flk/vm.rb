@@ -224,6 +224,7 @@ module Flk
 
       m.h["started_at"] = Util.now
       m.h.delete("resumed_at")
+      m.h.delete("snapshot_held")
       m.h["kernel"] = booting # the guest kernel of this boot (Kernel)
       m.h["desired_state"] = "started"
       m.save!
@@ -248,7 +249,9 @@ module Flk
         raise SnapshotUnfit, "machine #{m.id}'s snapshot didn't load (#{e.message}); it is kept. " \
                              "flk machine start #{m.id} --cold drops it and boots (what was only in memory is lost)"
       end
+      held = (File.stat(Snapshot.mem(m)).then { { "bytes" => _1.blocks * 512, "apparent" => _1.size } } rescue nil)
       Snapshot.drop!(m)
+      m.h["snapshot_held"] = held if held # flk disk: its space is taken until this process ends
       clock = Util.wait_for(10, 0.2) { (Agent.control(m, "clock", { "ns" => (Time.now.to_r * 1_000_000_000).to_i }, timeout: 5) rescue nil) }
       warn Util.yellow("    ⚠ couldn't set #{m.id}'s clock after the resume: it is behind by the time it was suspended") unless clock
       m.h["resumed_at"] = Util.now

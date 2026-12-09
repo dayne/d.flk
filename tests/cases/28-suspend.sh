@@ -156,6 +156,56 @@ test_on_host_stop_suspend_in_flk_toml() {
 
 # deploy, secrets set and destroy meet a suspended machine: resumed, stopped
 # gracefully (its world saved), then their own work.
+# What the host's own commands make of a suspended machine.
+test_host_commands_know_a_suspended_machine() {
+  local m out vol before; m=$(machine_id)
+  before=$(flk disk --json | json_get totals.snapshots.bytes)
+  suspend >/dev/null || fail "suspend failed"
+  (( $(flk disk --json | json_get totals.snapshots.bytes) > before )) || fail "flk disk doesn't count the snapshot"
+  assert_contains "$(flk disk)" "SNAPSHOTS"
+  # A new Firecracker couldn't load it. The made-up version makes a
+  # download fail, should the refusal ever be missing.
+  out=$(FC_VERSION=v0.0.0-flkt flk setup 2>&1) && fail "flk setup ran with a machine suspended"
+  assert_contains "$out" "suspended"
+  assert_contains "$out" "$m"
+  assert_contains "$out" "flk resume"
+  ! flk doctor --json | grep -q "snapshot:$m" || fail "doctor warns about a snapshot that fits"
+  vol=$(flk volumes list --json | json_get 0.path)
+  touch "$vol"
+  out=$(flk doctor 2>&1)
+  assert_contains "$out" "machine $m is suspended and its snapshot can't be loaded"
+  assert_contains "$out" "machine start $m --cold"
+  flk machine start "$m" --cold >/dev/null || fail "--cold failed"
+  wait_mc 60
+}
+
+# A resumed machine still holds its (deleted) memory file until it stops.
+test_disk_counts_what_a_resumed_machine_holds() {
+  local m; m=$(machine_id)
+  suspend >/dev/null || fail "suspend failed"
+  flk machine start "$m" >/dev/null || fail "start failed"
+  wait_mc 5
+  [[ ! -e $(mdir)/snapshot ]] || fail "the snapshot's files are still there"
+  (( $(flk disk --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["apps"].find { _1["app"] == ARGV[0] }["snapshots"]["bytes"]' "$APP") > 0 )) ||
+    fail "flk disk doesn't count the held memory file"
+  flk machine restart "$m" >/dev/null; wait_mc 60
+  assert_eq 0 "$(flk disk --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["apps"].find { _1["app"] == ARGV[0] }["snapshots"]["bytes"]' "$APP")" "freed by the restart"
+}
+
+# stop-all never leaves a machine running because it couldn't suspend it.
+test_stop_all_falls_back_to_a_stop() {
+  local m out boots; m=$(machine_id); boots=$(mcq flk.boots)
+  mv "$(mdir)/v.sock" "$(mdir)/v.sock.away" # the agent can't be asked
+  out=$(flk -a "$APP" stop-all --suspend 2>&1) || fail "stop-all failed: $out"
+  rm -f "$(mdir)/v.sock.away"
+  assert_contains "$out" "not suspended, stopping it instead"
+  assert_contains "$out" "] stopped"
+  assert_eq stopped "$(machine_state)"
+  [[ ! -e $(mdir)/snapshot ]] || fail "a refused suspend left files"
+  flk -a "$APP" resume >/dev/null; wait_mc 60
+  assert_eq $((boots + 1)) "$(mcq flk.boots)" "a boot"
+}
+
 test_deploy_and_destroy_resume_first() {
   local m saves; m=$(machine_id); saves=$(mcq flk.saves)
   suspend >/dev/null || fail "suspend failed"

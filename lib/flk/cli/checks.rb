@@ -119,7 +119,7 @@ module Flk
           "what" => check_what(c), "interval" => c["interval"] }.merge(h)
       end
       unless m.running?
-        return due ? [] : cs.map { row[_1, { "ok" => nil, "skipped" => "the machine is stopped" }] }
+        return due ? [] : cs.map { row[_1, { "ok" => nil, "skipped" => "the machine is #{m.suspended? ? 'suspended' : 'stopped'}" }] }
       end
       boot = m.h["started_at"]
       booted = (Time.parse(boot.to_s) rescue Time.at(0))

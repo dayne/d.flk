@@ -58,6 +58,14 @@ module Flk
     # remember the order. One line, plain, after the result.
     def cmd_setup(_args, o)
       setup_preflight_packages!
+      # A snapshot loads only with the Firecracker that wrote it.
+      held = App.all.flat_map(&:machines).select(&:suspended?)
+      unless held.empty?
+        raise Error, "#{held.size} machine#{'s are' if held.size > 1}#{' is' if held.size == 1} suspended " \
+                     "(#{held.map { "#{_1.app.name} #{_1.id}" }.join(', ')}), and flk setup may replace Firecracker: " \
+                     "a snapshot loads only with the one that wrote it. Start them first (flk resume, or " \
+                     "flk -a APP machine start ID), then run flk setup again"
+      end
       was = Kernel.info
       Util.sh!(File.join(LIBEXEC, "flk-fetch-assets"))
       now = Kernel.info
@@ -190,6 +198,11 @@ module Flk
       fc = begin; VM.firecracker_bin; rescue Error; nil; end
       check["firecracker", "firecracker #{fc}", !fc.nil?, "flk setup"]
       check["kernel", "guest kernel #{VM.kernel}", File.exist?(VM.kernel), "flk setup"]
+      App.all.flat_map(&:machines).select(&:suspended?).each do |m|
+        why = Snapshot.unfit(m) or next
+        record["snapshot:#{m.id}", "#{m.app.name}: machine #{m.id} is suspended and its snapshot can't be loaded: #{why}", "warn",
+               "flk -a #{m.app.name} machine start #{m.id} --cold (boots it; what was only in memory is lost)"]
+      end
       %w[tmux mkfs.ext4 fakeroot].each do |bin|
         check["bin:#{bin}", bin, !Util.which(bin).nil?, Packages.hint(bin)]
       end

@@ -52,10 +52,13 @@ whatever its app says). What to know:
   and the app must reconnect what it holds itself (Steam, a bridge):
   try an app with `flk machine suspend ID`, wait some minutes, `flk
   machine start ID`, before giving it the key;
-- a snapshot is tied to this host and its Firecracker: after `flk
-  setup` replaced Firecracker a suspended machine can't go on, and
-  `flk resume` leaves it suspended and says so (`flk machine start ID
+- a snapshot is tied to this host and its Firecracker, so `flk setup`
+  refuses to run while a machine is suspended (start them first). A
+  snapshot that can't be loaded any more leaves its machine suspended:
+  `flk resume` and `flk doctor` say so and why (`flk machine start ID
   --cold` boots it from its disks);
+- a resumed machine holds its memory file (deleted, still mapped) until
+  it next stops; `flk disk` counts it under SNAPSHOTS;
 - not for machines with `huge_pages`.
 
 **Things that stop machines.** `flk stop-all` (or suspend them, above), `flk stop`, stopping or
@@ -65,7 +68,7 @@ backup (for the copy only).
 
 **Disk space.**
 - `flk disk` shows what flk uses, per app: release images, machine disks,
-  volumes, logs, backups.
+  volumes, logs, snapshots of suspended machines, backups.
 - A deploy needs about twice the image's size free next to flk's release
   images (not in /tmp).
 - `flk images prune` frees podman's store of what flk doesn't keep.
