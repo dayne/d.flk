@@ -188,13 +188,18 @@ module Flk
       nil
     end
 
-    def state = running? ? "started" : "stopped"
+    # No process, and a snapshot to go on from (Snapshot): flk machine
+    # suspend, or stop-all for an app with [flk] on_host_stop = "suspend".
+    def suspended? = !running? && File.exist?(path("snapshot/meta.json"))
+
+    def state = running? ? "started" : (suspended? ? "suspended" : "stopped")
 
     # What the user last asked for: start/restart/deploy/scale say "started",
     # `machine stop` says "stopped"; exiting on its own changes nothing. flk
     # resume brings back "started" machines. Machines from before this field
     # count as started if a pid file says they were running when the host
-    # went down.
+    # went down. `machine suspend` says "suspended": it stays so over a
+    # reboot, until someone starts it.
     def desired_state = h["desired_state"] || (pid ? "started" : "stopped")
   end
 end

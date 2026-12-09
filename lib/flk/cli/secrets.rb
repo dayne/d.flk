@@ -46,7 +46,7 @@ module Flk
         puts "Staged; applies on next start/deploy"
         return next_step("flk deploy", "flk machine restart ID")
       end
-      a.machines.select(&:running?).each do |m|
+      a.machines.select { _1.running? || _1.suspended? }.each do |m| # a suspended one is resumed, then restarted
         Events.because("secrets") do
           VM.stop(m)
           boot(m, "Machine #{m.id} [#{m.name}] restarted with new secrets")

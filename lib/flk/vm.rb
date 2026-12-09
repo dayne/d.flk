@@ -152,12 +152,28 @@ module Flk
     # and a restart policy's revive at boot) can't both pass the running
     # check. The cleanup undoes only what launch created: a failed
     # preflight ("already running") must leave the machine that won alone.
-    def start(m)
+    #
+    # A suspended machine goes on from its snapshot (returns :resumed; a
+    # boot returns :booted). A snapshot that no longer fits is never
+    # dropped quietly: Error, unless cold: says to boot without it.
+    def start(m, cold: false)
       Util.with_lock do
         preflight!(m)
+        if m.suspended? && !cold && (why = Snapshot.unfit(m))
+          raise SnapshotUnfit, "machine #{m.id} is suspended and its snapshot can't be used: #{why}. " \
+                               "What was in its memory and not yet on disk is lost either way: " \
+                               "flk machine start #{m.id} --cold drops the snapshot and boots"
+        end
         restore_rootfs!(m)
         begin
-          launch(m)
+          if m.suspended? && !cold
+            load_snapshot(m)
+            next :resumed
+          end
+          lost = m.suspended?
+          Snapshot.drop!(m)
+          launch(m, note: (", its snapshot dropped (--cold)" if lost))
+          :booted
         rescue StandardError
           tmux_quiet("kill-session", "-t", m.session)
           FileUtils.rm_f(m.path("pid"))
@@ -166,24 +182,22 @@ module Flk
       end
     end
 
-    def launch(m)
+    # Firecracker for m in its tmux session, waiting on its API socket
+    # (returned), with the log pipe attached and the pid on file. line:
+    # what console.log says is happening.
+    def spawn_firecracker(m, line)
       FileUtils.rm_f(m.path("pid")) # stale, from a machine that exited on its own; see reap
       bin = firecracker_bin
-      booting = Kernel.info(kernel) # before the boot: the file it is about to read
-      build_config_drive(m)
-      s = spec(m)
-      Util.write_json(m.path("vm.json"), s)
-
       sock = m.path("fc.sock")
       fclog = m.path("firecracker.log")
       FileUtils.rm_f(sock)
       FileUtils.touch(fclog)
-      File.open(m.path("console.log"), "a") { _1.puts "\n--- flk: booting #{m.id} (release v#{m.release}) at #{Util.now} ---" }
+      File.open(m.path("console.log"), "a") { _1.puts "\n--- flk: #{line} ---" }
       tmux_quiet("kill-session", "-t", m.session)
       ensure_server # before new-session, which would start one in our cgroup
 
-      # Boot in two phases: firecracker waits on its API socket, we attach
-      # the log pipe, then configure + InstanceStart, so no early boot output is lost.
+      # Two phases: firecracker waits on its API socket, we attach the log
+      # pipe, then configure and start, so no early output is lost.
       Util.run!(*TMUX, "new-session", "-d", "-s", m.session, "-x", "200", "-y", "50",
                 "exec #{[bin, '--api-sock', sock, '--log-path', fclog, '--level', 'Warning'].shelljoin}")
       Util.run!(*TMUX, "pipe-pane", "-t", m.session, "-o",
@@ -192,6 +206,15 @@ module Flk
 
       Util.wait_for(5) { File.socket?(sock) } or
         raise Error, "firecracker API socket never appeared; see #{fclog}"
+      sock
+    end
+
+    def launch(m, note: nil)
+      booting = Kernel.info(kernel) # before the boot: the file it is about to read
+      build_config_drive(m)
+      s = spec(m)
+      Util.write_json(m.path("vm.json"), s)
+      sock = spawn_firecracker(m, "booting #{m.id} (release v#{m.release}) at #{Util.now}#{note}")
       api(sock, "PUT", "/boot-source", s["boot-source"])
       api(sock, "PUT", "/machine-config", s["machine-config"])
       s["drives"].each { api(sock, "PUT", "/drives/#{_1['drive_id']}", _1) }
@@ -200,10 +223,74 @@ module Flk
       api(sock, "PUT", "/actions", { "action_type" => "InstanceStart" })
 
       m.h["started_at"] = Util.now
+      m.h.delete("resumed_at")
+      m.h.delete("snapshot_held")
       m.h["kernel"] = booting # the guest kernel of this boot (Kernel)
       m.h["desired_state"] = "started"
       m.save!
       Ports.sync! if Array(m.config["ports"]).any?
+    end
+
+    # The same boot goes on: Firecracker loads the snapshot (memory comes
+    # in from the file as the guest touches it) and resumes the guest; the
+    # agent sets its clock, which stood still. started_at, the kernel on
+    # record and the checks' results stay. The snapshot is spent by a
+    # load that worked: its files are unlinked (Snapshot).
+    def load_snapshot(m)
+      at = Snapshot.meta(m)["at"]
+      away = (Time.now - Time.parse(at)).round rescue nil
+      sock = spawn_firecracker(m, "resuming #{m.id} at #{Util.now} (suspended #{at}#{", for #{away}s" if away})")
+      FileUtils.rm_f(Agent.sock(m)) # firecracker makes the vsock's socket again
+      begin
+        api(sock, "PUT", "/snapshot/load",
+            { "snapshot_path" => Snapshot.state(m), "mem_backend" => { "backend_type" => "File", "backend_path" => Snapshot.mem(m) },
+              "resume_vm" => true }, timeout: 120)
+      rescue StandardError => e
+        raise SnapshotUnfit, "machine #{m.id}'s snapshot didn't load (#{e.message}); it is kept. " \
+                             "flk machine start #{m.id} --cold drops it and boots (what was only in memory is lost)"
+      end
+      held = (File.stat(Snapshot.mem(m)).then { { "bytes" => _1.blocks * 512, "apparent" => _1.size } } rescue nil)
+      Snapshot.drop!(m)
+      m.h["snapshot_held"] = held if held # flk disk: its space is taken until this process ends
+      clock = Util.wait_for(10, 0.2) { (Agent.control(m, "clock", { "ns" => (Time.now.to_r * 1_000_000_000).to_i }, timeout: 5) rescue nil) }
+      warn Util.yellow("    ⚠ couldn't set #{m.id}'s clock after the resume: it is behind by the time it was suspended") unless clock
+      m.h["resumed_at"] = Util.now
+      m.h["suspended_for"] = away
+      m.h.delete("suspended_at")
+      m.h["desired_state"] = "started"
+      m.save!
+      Ports.sync! if Array(m.config["ports"]).any?
+    end
+
+    # Snapshot m and end its process (Snapshot; docs/snapshot-design.md).
+    # Refused, or failing before the process is ended, the machine keeps
+    # running and Error says why. keep_desired: the host is going down
+    # (flk stop-all): flk resume brings it back.
+    def suspend(m, keep_desired: false, sync_ports: true)
+      if (why = Snapshot.refusal(m))
+        raise Error, "machine #{m.id} can't be suspended: #{why}"
+      end
+      File.write(m.path("stopping"), Util.now) # its exit is ours: no reap, no restart policy
+      Agent.control(m, "sync", timeout: 120) # the disks as good as they can be, should the snapshot be lost
+      t0 = Time.now
+      Snapshot.write!(m)
+      kill(m.pid, "KILL") # paused, and all of it is on disk
+      Util.wait_for(5, 0.05) { !m.running? }
+      tmux_quiet("kill-session", "-t", m.session)
+      FileUtils.rm_f([m.path("pid"), m.path("fc.sock"), Agent.sock(m)])
+      Snapshot.seal!(m)
+      m.h["suspended_at"] = Util.now
+      m.h["desired_state"] = "suspended" unless keep_desired
+      m.save!
+      File.open(m.path("console.log"), "a") { _1.puts "\n--- flk: suspended #{m.id} at #{Util.now} ---" }
+      info = Snapshot.info(m)
+      Events.machine("machine.suspended", m, "#{Backup.gb(info['bytes'].to_i)} of memory written in #{(Time.now - t0).round(1)}s" \
+                                             "#{' (to be resumed: stop-all)' if keep_desired}",
+                     fields: { "secs" => (Time.now - t0).round(1), "bytes" => info["bytes"] })
+      Ports.sync! if sync_ports && Array(m.config["ports"]).any?
+      info
+    ensure
+      FileUtils.rm_f(m.path("stopping"))
     end
 
     # The guest's vsock, for flk exec (Agent). Optional: a machine boots
@@ -226,6 +313,13 @@ module Flk
     def stop(m, timeout: nil, keep_desired: false, sync_ports: true)
       # capped here too: machines deployed before the config check keep their old value
       timeout ||= [(m.config["kill_timeout"] || 10).to_i, AppConfig::MAX_KILL_TIMEOUT].min
+      if m.suspended?
+        # what it holds in memory isn't on its disks: go on from the
+        # snapshot, then stop like any running machine (SnapshotUnfit when
+        # that can't be done: nothing is dropped here)
+        start(m)
+        Events.machine("machine.resumed", m, "from its snapshot, to be stopped gracefully", fields: { "from" => "snapshot" }, reason: "stop")
+      end
       File.write(m.path("stopping"), Util.now) if File.directory?(m.dir) # see Machine#stopping?
       was_running = m.running?
       if was_running
@@ -316,9 +410,10 @@ module Flk
     end
 
     # Tiny HTTP/1.1 client over firecracker's unix socket.
-    def api(sock, method, path, body = nil)
+    def api(sock, method, path, body = nil, timeout: nil)
       payload = body ? JSON.generate(body) : ""
       UNIXSocket.open(sock) do |s|
+        s.timeout = timeout if timeout && s.respond_to?(:timeout=)
         s.write("#{method} #{path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n" \
                 "Content-Type: application/json\r\nContent-Length: #{payload.bytesize}\r\n\r\n#{payload}")
         head = +""

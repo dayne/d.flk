@@ -89,8 +89,13 @@ module Flk
                 "flk-machines.service runs it at boot (sudo #{SETUP_HOST}).",
                 "-a APP limits it to one app."] },
       { name: "stop-all", group: "Host",
+        opts: [["--suspend", "Suspend every machine that can be, whatever its app's on_host_stop says"]],
         summary: "Gracefully stop every running machine, remembering to resume them",
         notes: ["What the host does at shutdown (flk-machines.service): all machines stop in parallel, each with its kill_timeout, and `flk resume` brings them back.",
+                "Machines of an app with [flk] on_host_stop = \"suspend\" are suspended instead (flk machine suspend): their memory " \
+                "goes to disk and flk resume goes on from it, so the app doesn't start again. One that can't be suspended " \
+                "(its release is from before flk 0.11, no room on disk) is stopped the usual way, and the output says why. " \
+                "--suspend does that for every machine this once: before host maintenance, say.",
                 "To stop a machine for good, use `flk machine stop`.",
                 "-a APP limits it to one app."] },
 
@@ -153,7 +158,7 @@ module Flk
                 "In --json every machine has kernel: { version, sha256 }, the guest kernel of its latest boot (null when it last " \
                 "booted before flk recorded it). flk setup can replace the host's kernel while machines run: status then says " \
                 "which machines still run the old one; they boot the new one at their next start."] },
-      { name: "start", group: "Apps", summary: "Boot every stopped machine of the app",
+      { name: "start", group: "Apps", summary: "Boot every stopped machine of the app (suspended ones go on from their snapshots)",
         notes: ["One machine: flk machine start ID."] },
       { name: "stop", group: "Apps",
         summary: "Stop every machine of the app gracefully; they stay stopped across reboots",
@@ -255,7 +260,27 @@ module Flk
         summary: "Manage machines (IDs accept a prefix or the machine name)",
         subs: [
           { name: "list", aliases: %w[ls], opts: [JSON_OPT], json: true, summary: "Machines of the app" },
-          { name: "start", args: "[ID...]", summary: "Boot machines" },
+          { name: "start", args: "[ID...]", opts: [["--cold", "A suspended machine: drop its snapshot and boot (what was only in memory is lost)"]],
+            summary: "Boot machines; a suspended one goes on from its snapshot",
+            notes: ["A suspended machine's snapshot is loaded and it runs on from where it was paused, with its clock set; " \
+                    "the snapshot is used up by that. If it can't be used any more (flk setup replaced Firecracker, a disk of " \
+                    "the machine was written meanwhile), start refuses and says why: flk never drops a snapshot quietly. " \
+                    "--cold drops it and boots from the disks, which are then as a power cut would have left them."] },
+          { name: "suspend", args: "[ID...]", opts: [JSON_OPT], json: true,
+            summary: "Write a running machine's memory to disk and end its process; flk machine start goes on from there",
+            notes: ["The guest is paused, its memory and device state go to machines/ID/snapshot/ (as large as memory_mb, " \
+                    "less what was never used), and Firecracker exits: no RAM or CPU is used while suspended, and the " \
+                    "start takes well under a second whatever the app's own start-up takes. The app sees a freeze and " \
+                    "then a clock that jumped: connections it held are gone on the other side, so clients reconnect, and " \
+                    "the app must reconnect what it holds itself.",
+                    "It stays suspended across reboots until started. flk machine stop on it resumes it and stops it " \
+                    "gracefully; so do deploy, secrets set and machine destroy, before they do their work. Its volumes " \
+                    "can't be written meanwhile (restore, files cp): the snapshot holds their filesystems' state.",
+                    "Refused, with the machine left running, for: huge_pages, a release built before flk 0.11 (its agent " \
+                    "can't set the clock afterwards: deploy once more), a backup in progress, or no room for the memory file.",
+                    "Not a backup and not a checkpoint: a snapshot is useless without the exact disks it was taken with.",
+                    "--json: the machine as machine list --json shows it (state suspended, snapshot { at, bytes, " \
+                    "apparent_bytes, fits, why })."] },
           { name: "stop", args: "[ID...]", summary: "Stop machines gracefully (SIGTERM to the app, kill after kill_timeout); they stay stopped across reboots" },
           { name: "restart", args: "[ID...]", summary: "Stop, then boot" },
           { name: "destroy", aliases: %w[rm], args: "ID...", opts: [["-f", "--force", "Stop it first if running"]],

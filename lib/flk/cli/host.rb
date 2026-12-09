@@ -61,6 +61,10 @@ module Flk
       rescue AlreadyRunning # a restart policy's revive got there first (at boot)
         puts "  #{Util.green('✔')} #{m.app.name}: #{m.id} [#{m.name}] already running"
         true
+      rescue SnapshotUnfit => e # nobody to ask: it stays suspended, its state isn't thrown away here
+        Events.machine("machine.resume_failed", m, e.message)
+        warn Util.red("  ✘ #{m.app.name}: #{m.id} [#{m.name}] stays suspended: #{e.message}")
+        false
       rescue Error => e
         warn Util.red("  ✘ #{m.app.name}: #{m.id} [#{m.name}]: #{e.message}")
         false
@@ -71,14 +75,28 @@ module Flk
 
     # Graceful, in parallel (each gets its kill_timeout), and remembering
     # they should run: what the host does at shutdown.
-    def cmd_stop_all(_args, _o)
+    #
+    # A machine whose app says on_host_stop = "suspend" (or any, with
+    # --suspend) is suspended instead, and stopped the usual way when
+    # that can't be done: going down must not fail on it.
+    def cmd_stop_all(_args, o)
       todo = lifecycle_machines.select(&:running?)
       return puts("Nothing running") if todo.empty?
       puts "==> Stopping #{todo.size} machine#{'s' if todo.size > 1} (flk resume brings them back)"
       todo.map do |m|
         Thread.new do
-          Events.because(host_or("stop-all")) { VM.stop(m, keep_desired: true, sync_ports: false) }
-          puts "  #{m.app.name}: #{m.id} [#{m.name}] stopped"
+          Events.because(host_or("stop-all")) do
+            if o[:suspend] || m.config["on_host_stop"] == "suspend"
+              begin
+                info = VM.suspend(m, keep_desired: true, sync_ports: false)
+                next puts("  #{m.app.name}: #{m.id} [#{m.name}] suspended (#{Backup.gb(info['bytes'].to_i)} of memory on disk)")
+              rescue Error => e
+                puts Util.yellow("  #{m.app.name}: #{m.id} [#{m.name}] not suspended, stopping it instead: #{e.message}")
+              end
+            end
+            VM.stop(m, keep_desired: true, sync_ports: false)
+            puts "  #{m.app.name}: #{m.id} [#{m.name}] stopped"
+          end
         rescue StandardError => e
           warn "  #{m.app.name}: #{m.id} [#{m.name}]: #{e.message}"
         end
@@ -102,7 +120,7 @@ module Flk
 
     def add_du(a, b) = { "bytes" => a["bytes"] + b["bytes"], "apparent" => a["apparent"] + b["apparent"] }
 
-    DISK_KINDS = %w[images rootfs volumes logs external_volumes].freeze
+    DISK_KINDS = %w[images rootfs volumes logs snapshots external_volumes].freeze
 
     def cmd_disk(_args, o)
       zero = { "bytes" => 0, "apparent" => 0 }
@@ -115,8 +133,13 @@ module Flk
               "rootfs" => du(Dir[File.join(md, "{rootfs,config}.ext4")]),
               "volumes" => du(internal),
               "logs" => du(Dir[File.join(md, "{console.log,console.log.1,firecracker.log}")]),
+              # a suspended machine's memory, and what a resumed one still holds of
+              # it (deleted, but mapped by its Firecracker until it stops)
+              "snapshots" => add_du(du(Dir[File.join(md, "snapshot", "*")]),
+                                    a.machines.select(&:running?).filter_map { _1.h["snapshot_held"] }
+                                     .reduce(zero) { add_du(_1, _2) }),
               "external_volumes" => du(external) }
-        h["total"] = DISK_KINDS[0..3].map { h[_1] }.reduce(zero) { add_du(_1, _2) } # in the state dir
+        h["total"] = DISK_KINDS[0..4].map { h[_1] }.reduce(zero) { add_du(_1, _2) } # in the state dir
         h
       end
       totals = DISK_KINDS.to_h { |k| [k, apps.map { _1[k] }.reduce(zero) { add_du(_1, _2) }] }
@@ -139,8 +162,8 @@ module Flk
               "totals" => totals, "backups" => backups }
       return puts(JSON.pretty_generate(doc)) if o[:json]
       gb = ->(h) { Backup.gb(h["bytes"]) }
-      Util.table(%w[APP IMAGES ROOTFS VOLUMES LOGS TOTAL EXTERNAL_VOLUMES],
-                 apps.map { |a| [a["app"], *%w[images rootfs volumes logs total external_volumes].map { gb[a[_1]] }] })
+      Util.table(%w[APP IMAGES ROOTFS VOLUMES LOGS SNAPSHOTS TOTAL EXTERNAL_VOLUMES],
+                 apps.map { |a| [a["app"], *%w[images rootfs volumes logs snapshots total external_volumes].map { gb[a[_1]] }] })
       puts "\nState dir #{ROOT}: #{gb[doc['state_dir']]}"
       puts "Backups in #{backups['dir']}: #{gb[backups]}" if backups
       puts "Container images: flk images"

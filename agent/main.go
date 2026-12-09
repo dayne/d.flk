@@ -10,6 +10,18 @@
 //	               'S' signal number (decimal text)
 //	agent -> host: 'O' stdout, 'D' stderr, 'X' exit (JSON), 'F' failed to start
 //
+// Instead of 'R', a connection's first frame may be 'C', a control
+// request (JSON {"op": ...}), answered with one 'A' (JSON) or 'F' (why
+// not) and nothing more. flk uses these around a snapshot:
+//
+//	{"op":"caps"}           -> {"version":5,"ops":["caps","sync","clock"]}
+//	{"op":"sync"}           -> {} once sync(2) has returned
+//	{"op":"clock","ns":N}   -> {} with the wall clock set to N nanoseconds
+//	                           since 1970 (a restored guest's clock is
+//	                           where it was paused)
+//
+// An agent from before these closes the connection on 'C'.
+//
 // When the connection drops, the command's process group is killed.
 package main
 
@@ -43,7 +55,7 @@ type request struct {
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
-		fmt.Println("flk-agent 4")
+		fmt.Println("flk-agent 5")
 		return
 	}
 	if len(os.Args) > 3 && os.Args[1] == "run-as" { // /flk/init, for images whose setpriv can't
@@ -153,6 +165,10 @@ func serve(f *os.File) {
 	c := &conn{f: f}
 	r := bufio.NewReader(f)
 	t, p, err := readFrame(r)
+	if err == nil && t == 'C' {
+		control(c, p)
+		return
+	}
 	if err != nil || t != 'R' {
 		return
 	}
@@ -239,6 +255,35 @@ func serve(f *os.File) {
 }
 
 // The command, and either the pty master (tty) or the stdin pipe's write end.
+func control(c *conn, p []byte) {
+	var q struct {
+		Op string `json:"op"`
+		Ns int64  `json:"ns"`
+	}
+	if err := json.Unmarshal(p, &q); err != nil {
+		c.send('F', []byte("bad request: "+err.Error()))
+		return
+	}
+	switch q.Op {
+	case "caps":
+		c.send('A', []byte(`{"version":5,"ops":["caps","sync","clock"]}`))
+	case "sync":
+		syscall.Sync()
+		c.send('A', []byte("{}"))
+	case "clock":
+		tv := syscall.NsecToTimeval(q.Ns)
+		if q.Ns <= 0 {
+			c.send('F', []byte("clock: no time given"))
+		} else if err := syscall.Settimeofday(&tv); err != nil {
+			c.send('F', []byte("clock: "+err.Error()))
+		} else {
+			c.send('A', []byte("{}"))
+		}
+	default:
+		c.send('F', []byte("unknown op "+q.Op))
+	}
+}
+
 func start(req *request, c *conn) (*exec.Cmd, *os.File, *os.File, error) {
 	argv := req.Argv
 	if len(argv) == 0 {

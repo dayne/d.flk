@@ -107,6 +107,18 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Machine snapshots (branch `snapshot-design`, 2026-12-08).** To
+  tell lazyflk, gamebus and flkforge: a machine's `state` (and
+  `desired_state`) can be `suspended`: no process, a snapshot to go on
+  from. `machine list/status --json` and `context --json` machines have
+  `snapshot` (`{ at, bytes, apparent_bytes, fits, why }` or null) and
+  `resumed_at`. New commands: `flk machine suspend [ID...] [--json]`,
+  `flk machine start ID --cold`, `flk stop-all --suspend`. Events:
+  `machine.suspended` (the machine is down: `reason`, `secs`, `bytes`),
+  then `machine.resumed` with `from: "snapshot"` (it is up again; not
+  the end of a backup's pause, which has no `from`), or
+  `machine.resume_failed`. gamebus: a suspend is "offline", a resumed
+  from a snapshot is "online" without a boot.
 - [ ] **A line between history and live in `events --follow --json`
   (on main e589365, 2026-12-07; asked by gamebus #7).** To
   tell lazyflk: its follower (`events --all --json --follow`) now gets
@@ -450,13 +462,17 @@ matches `fib daddr type local`), or only on `bind` addresses (host.toml,
   NAS / a second drive as just another `--to`, or rsync/restic of
   backup_dir; an in-guest `sync`/fsfreeze through `flk exec`.
 - [ ] **Snapshots of machines** (Firecracker snapshot/restore): suspend and
-  sub-second resume. **Parked by Dayne on 2026-12-05.** Measured and
-  designed, nothing built: `docs/snapshot-design.md` on branch
-  `snapshot-design` (worktree `~/flk-snapshot-design`, not merged). Its
-  "Decided" section has Dayne's answers (no compression in version 1; a
-  snapshot that doesn't fit leaves the machine suspended; `machine stop`
-  on a suspended machine restores then stops; snapshots live in the
-  machine's directory). To pick up: its "Order of work", step 1.
+  sub-second resume. **Picked up again on 2026-12-08** (Dayne: a
+  needrestart restart of `flk-tmux.service` after an apt upgrade cost
+  every game a cold start). Being built on branch `snapshot-design`
+  (worktree `~/flk-snapshot-design`), from `docs/snapshot-design.md`:
+  its "Decided" section has Dayne's answers, "Order of work" the steps.
+  Steps 1 to 3 are built and tested there. A full-size copy of minecraft
+  suspended and resumed cleanly after 2 and 20 minutes ("Measured on a
+  real server"). Left: the same trial for each Steam game before it
+  gets `on_host_stop = "suspend"` (their Steam session is the unknown),
+  a real player on a suspended server, and tests for the refusals that
+  need a full disk or an old agent.
 
 ## Guest kernels
 

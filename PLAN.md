@@ -164,6 +164,7 @@ flkforge about each one with the commit and its JSON, as with lazyflk.
   0.10.0 since 2026-12-08 (backups kept by day and week, the
   `follow.live` line).
 - Machine snapshots (Firecracker snapshot/restore): nothing blocks it.
+  Draft design with measurements: `docs/snapshot-design.md` (2026-11-24).
 - Done (2026-11-22, main `ce7cf79`): each release and boot
   records its guest kernel (history.md, Machines). Per-app kernels
   (ntsync) are parked until enshrouded asks.

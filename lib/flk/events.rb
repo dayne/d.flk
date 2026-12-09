@@ -18,7 +18,9 @@ module Flk
       "machine.gave_up" => "the restart policy stopped restarting a machine",
       "machine.rolled_back" => "a machine that failed its health checks went back to its previous release",
       "machine.paused" => "a machine was frozen (pause-mode backup)",
-      "machine.resumed" => "a frozen machine runs again",
+      "machine.resumed" => "a frozen machine runs again (reason backup), or a suspended one went on from its snapshot (from: snapshot)",
+      "machine.suspended" => "a machine's memory was written to disk and its process ended (machine suspend, stop-all); a start resumes it",
+      "machine.resume_failed" => "a suspended machine's snapshot can't be used, and it was left suspended (detail: why)",
       "machine.destroyed" => "a machine was deleted",
       "check.passed" => "a health check passed: during a deploy, or the first time since a boot (flk check)",
       "check.failed" => "a health check failed: during a deploy, or one that passed before (flk check)",
@@ -88,11 +90,11 @@ module Flk
       "backup" => "a stop- or pause-mode backup", "stop-all" => "flk stop-all by hand", "resume" => "flk resume",
       "host" => "flk's services on the host: shutdown, boot, or a restart of the units",
       "policy" => "the restart policy", "secrets" => "flk secrets set", "extend" => "flk machine extend --restart",
-      "destroy" => "the machine is being deleted"
+      "destroy" => "the machine is being deleted", "suspend" => "flk machine suspend"
     }.freeze
     WITH_REASON = { "machine.stopped" => "stop", "machine.started" => "start", "machine.updated" => "deploy",
                     "machine.rolled_back" => "rollback", "machine.restarted" => "policy",
-                    "machine.paused" => "backup", "machine.resumed" => "backup" }.freeze
+                    "machine.paused" => "backup", "machine.resumed" => "backup", "machine.suspended" => "suspend" }.freeze
 
     def because(reason)
       was, @reason = @reason, reason
@@ -101,8 +103,8 @@ module Flk
       @reason = was
     end
 
-    def machine(type, m, detail = nil, kernel: nil)
-      fields = WITH_REASON.key?(type) ? { "reason" => @reason || WITH_REASON[type] } : nil
+    def machine(type, m, detail = nil, kernel: nil, fields: nil, reason: nil)
+      fields = { "reason" => @reason || reason || WITH_REASON[type] }.merge(fields || {}) if WITH_REASON.key?(type)
       emit(type, app: m.app.name, machine: m.id, release: m.release, detail: detail, kernel: kernel, fields: fields)
     end
 

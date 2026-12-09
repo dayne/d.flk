@@ -55,6 +55,25 @@ shows the live state with suggested next steps.
   should be running; `flk stop-all` stops them all gracefully but keeps
   them marked as running, which is what the host does at shutdown. `flk machine stop` sends the app SIGTERM, then kills the VM after
   `kill_timeout`.
+- **Suspended**: a third state beside `started` and `stopped`. `flk
+  machine suspend ID` pauses the guest, writes its memory to disk
+  (`machines/ID/snapshot/`, as large as `memory_mb` less what was never
+  used) and ends its process; `flk machine start ID` loads it and the
+  guest goes on from the instruction it was paused at, in well under a
+  second, with its clock set. The app sees a freeze and a jump in time:
+  its connections are gone on the other side. A snapshot holds what the
+  disks don't have yet, so flk never drops one quietly: `stop`, `deploy`,
+  `secrets set` and `machine destroy` resume the machine first and stop
+  it gracefully; its volumes and root disk can't be written meanwhile;
+  and when a snapshot can't be loaded any more (Firecracker replaced by
+  `flk setup`, a disk written behind flk's back) `start` refuses and
+  says why, and only `flk machine start ID --cold` drops it and boots.
+  A snapshot is used once, isn't a backup, and works only on this host.
+  Not for machines with `huge_pages`. The release must be built by flk
+  0.11 or later (its agent sets the clock): deploy once after updating.
+  `[flk] on_host_stop = "suspend"` makes `flk stop-all` suspend the
+  app's machines and `flk resume` go on from there: a host reboot, or a
+  restart of flk's units, then costs the app seconds, not a cold start.
 
 Inside every machine, like a container: `/dev/fd`, `/dev/stdin`,
 `/dev/stdout`, `/dev/stderr`, `/dev/pts`, `/dev/shm`; the app's stdin is
@@ -262,6 +281,13 @@ To ask whether this flk has a setting, look for its `key` (such as
   file is sparse, so a generous value costs host disk only as it's used.
   `flk machine extend ID --size GB` grows a machine that's already full
   without a deploy.
+- `[flk] on_host_stop` (flk only): `"stop"` (default) or `"suspend"`:
+  what `flk stop-all` does to this app's machines, which is what happens
+  when the host shuts down or flk's units are restarted. With
+  `"suspend"` each machine's memory is written to disk and `flk resume`
+  goes on from it (Mental model, Suspended). A machine that can't be
+  suspended then is stopped the usual way. Needs room for `memory_mb`
+  per machine in flk's state dir. Applies at the next deploy.
 - `[flk] log_max_mb` (flk only): the size, in MB, at which each of this
   app's machines moves `console.log` to `console.log.1` and starts a new
   one. Without it the host's `FLK_LOG_MAX_MB` applies (default 10). A
@@ -357,7 +383,13 @@ left out when it has no value; new keys may be added.
   `machine.resumed`: `reason`, why flk did it. A stop with `reason`
   `deploy` or `backup` is planned and its start follows; `stop` is one
   somebody asked for. (`machine.exited` is a machine that went down by
-  itself.) New reasons may be added:
+  itself.) `machine.suspended` has it too, with `secs` and `bytes`; it
+  is followed, some time later, by `machine.resumed` with `from`:
+  `snapshot` and `away_secs` (a `machine.resumed` without `from` ends a
+  pause-mode backup's freeze), or by `machine.started` if the snapshot
+  was dropped (`--cold`). `machine.resume_failed`: `flk resume` found a
+  snapshot it can't load and left the machine suspended. New reasons
+  may be added:
 
 {{EVENT_REASONS}}
 
