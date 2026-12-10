@@ -107,7 +107,7 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
-- [ ] **Machine snapshots (on main since 2026-12-09, unreleased).** To
+- [ ] **Machine snapshots (flk 0.11.0, 2026-12-09).** To
   tell lazyflk, gamebus and flkforge: a machine's `state` (and
   `desired_state`) can be `suspended`: no process, a snapshot to go on
   from. `machine list/status --json` and `context --json` machines have
@@ -464,7 +464,7 @@ matches `fib daddr type local`), or only on `bind` addresses (host.toml,
 - [ ] **Snapshots of machines** (Firecracker snapshot/restore): suspend and
   sub-second resume. **Picked up again on 2026-12-08** (Dayne: a
   needrestart restart of `flk-tmux.service` after an apt upgrade cost
-  every game a cold start). On main since 2026-12-09 (01b7891), unreleased
+  every game a cold start). In flk 0.11.0 (2026-12-09).
   Built from `docs/snapshot-design.md`:
   its "Decided" section has Dayne's answers, "Order of work" the steps.
   Steps 1 to 3 are built and tested there. A full-size copy of minecraft

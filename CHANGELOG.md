@@ -26,6 +26,11 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.11.0 (2026-12-09)
+
+Machine snapshots: a machine suspended to disk goes on in under a
+second, by hand or when the host stops.
+
 ### Added
 
 - Machine snapshots: `flk machine suspend ID` writes a running

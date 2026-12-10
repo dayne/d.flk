@@ -160,11 +160,13 @@ flkforge about each one with the commit and its JSON, as with lazyflk.
   first release, 0.7.0 came 2026-11-24 (the guest kernel on record,
   host checks, disk checks), 0.8.0 on 2026-11-25 (an app on another
   host), 0.9.0 on 2026-12-05 (the install for a user without sudo, deploy
-  hooks, backups that skip quiet days, events with fields), and flk is
-  0.10.0 since 2026-12-08 (backups kept by day and week, the
-  `follow.live` line).
-- Machine snapshots (Firecracker snapshot/restore): nothing blocks it.
-  Draft design with measurements: `docs/snapshot-design.md` (2026-11-24).
+  hooks, backups that skip quiet days, events with fields), 0.10.0 on
+  2026-12-08 (backups kept by day and week, the `follow.live` line), and
+  flk is 0.11.0 since 2026-12-09 (machine snapshots).
+- Done (2026-12-09, flk 0.11.0): machine snapshots (`flk machine
+  suspend`, `[flk] on_host_stop = "suspend"`). Design, decisions and
+  measurements: `docs/snapshot-design.md`. Left: a trial of each Steam
+  game before it gets the key (TODO.md, Snapshots).
 - Done (2026-11-22, main `ce7cf79`): each release and boot
   records its guest kernel (history.md, Machines). Per-app kernels
   (ntsync) are parked until enshrouded asks.
