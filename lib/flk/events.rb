@@ -96,15 +96,19 @@ module Flk
                     "machine.rolled_back" => "rollback", "machine.restarted" => "policy",
                     "machine.paused" => "backup", "machine.resumed" => "backup", "machine.suspended" => "suspend" }.freeze
 
+    #
+    # Kept per thread: stop-all stops its machines in one thread each,
+    # and the first one done must not take the reason from the rest.
     def because(reason)
-      was, @reason = @reason, reason
+      was = Thread.current[:flk_reason]
+      Thread.current[:flk_reason] = reason
       yield
     ensure
-      @reason = was
+      Thread.current[:flk_reason] = was
     end
 
     def machine(type, m, detail = nil, kernel: nil, fields: nil, reason: nil)
-      fields = { "reason" => @reason || reason || WITH_REASON[type] }.merge(fields || {}) if WITH_REASON.key?(type)
+      fields = { "reason" => Thread.current[:flk_reason] || reason || WITH_REASON[type] }.merge(fields || {}) if WITH_REASON.key?(type)
       emit(type, app: m.app.name, machine: m.id, release: m.release, detail: detail, kernel: kernel, fields: fields)
     end
 

@@ -99,6 +99,24 @@ test_follow_says_where_live_begins() {
   ruby -I"$FLK_SRC/lib" -rflk -e 'exit(Flk::Events::TYPES.key?(Flk::Events::LIVE) ? 1 : 0)' || fail "follow.live is an event type"
 }
 
+# minecraft.flk #12: stop-all stops its machines in a thread each, and
+# the reason is theirs: the first one done doesn't take it from the rest.
+test_reason_is_kept_per_thread() {
+  mkdir -p "$EH"
+  FLK_HOME="$EH" ruby -I"$FLK_SRC/lib" -rflk -e '
+    E = Flk::Events
+    stopped = ->(id) { E.machine("machine.stopped", Struct.new(:app, :id, :release).new(Struct.new(:name).new("thr"), id, 1)) }
+    # the first to start is done second, the last one long after it
+    [0.3, 0.1, 0.8].each_with_index.map do |secs, i|
+      Thread.new { E.because("stop-all") { sleep secs; stopped.call("m#{i}") } }.tap { sleep 0.03 }
+    end.each(&:join)
+    stopped.call("later")
+    E.because("deploy") { E.because("backup") { stopped.call("inner") }; stopped.call("outer") }
+  ' || fail "the events were not written"
+  local got; got=$(ev -a thr events --json | ruby -rjson -e 'puts $stdin.each_line.map { e = JSON.parse(_1); "#{e["machine"]}=#{e["reason"]}" }.sort.join(" ")')
+  assert_eq "inner=backup later=stop m0=stop-all m1=stop-all m2=stop-all outer=deploy" "$got" "reasons"
+}
+
 # last: it adds to the log the tests above count
 test_detail_is_one_line() {
   mkdir -p "$EH"

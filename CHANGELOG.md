@@ -26,6 +26,13 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+### Fixed
+
+- `flk stop-all` gave some machines' `machine.stopped` (or
+  `machine.suspended`) event the reason `stop` instead of `stop-all` or
+  `host`, mostly the machine that took longest to stop. Each event has
+  the right reason now.
+
 ## 0.11.0 (2026-12-09)
 
 Machine snapshots: a machine suspended to disk goes on in under a
