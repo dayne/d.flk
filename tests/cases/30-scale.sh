@@ -54,6 +54,27 @@ test_each_machine_has_its_own_volume() {
   assert_contains "$vols" "$(machine_id 2)" "volume for machine 2"
 }
 
+# minecraft.flk #12: stop-all stops the machines side by side, and each
+# one's event says why (the last to stop used to say "stop", as if
+# somebody had asked); "host" when one of flk's units runs it.
+stop_reasons() { # the reasons of the machine.stopped events since $1, sorted
+  flk events --json --since "$1" | ruby -rjson -e 'puts $stdin.each_line.map { JSON.parse(_1) }.select { _1["type"] == "machine.stopped" }.map { _1["reason"] }.sort.join(" ")'
+}
+
+test_stop_all_gives_every_machine_its_reason() {
+  local t
+  t=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  flk -a "$APP" stop-all >/dev/null || fail "stop-all failed"
+  assert_eq "stop-all stop-all" "$(stop_reasons "$t")" "by hand"
+  flk -a "$APP" resume >/dev/null || fail "resume failed"
+  wait_mc 60 "$(machine_ip 1)"; wait_mc 60 "$(machine_ip 2)"
+  sleep 1.1; t=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  INVOCATION_ID=flkt flk -a "$APP" stop-all >/dev/null || fail "stop-all failed"
+  assert_eq "host host" "$(stop_reasons "$t")" "from a unit"
+  flk -a "$APP" resume >/dev/null || fail "resume failed"
+  wait_mc 60 "$(machine_ip 1)"; wait_mc 60 "$(machine_ip 2)"
+}
+
 test_scale_beyond_volumes_fails_cleanly() {
   local out
   out=$(flk scale count 3 2>&1) && fail "scaled past the number of volumes"

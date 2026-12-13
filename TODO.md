@@ -12,7 +12,7 @@ there). This index keeps them in view. At the start of a flk session, read
 every `~/*/BUGS.flk.md` "Open" section and update this list. When one is
 fixed, set its `Status: fixed in <commit>: ...` line in the app's file (the
 workflow in its header), and the app's owner confirms. Last checked
-2026-12-06.
+2026-12-11.
 
 | Report | Title | Where it's planned |
 |---|---|---|
@@ -44,6 +44,10 @@ workflow in its header), and the app's owner confirms. Last checked
 | flkforge #2 | A log check ending in `$` never matched (`\r\r\n` line ends) | fixed, on main since 7f0317f; flkforge confirmed (history.md) |
 | enshrouded #4 | `volumes backups` still lists copies that were pruned there | fixed in 56721dc (history.md) |
 | enshrouded #3 | No current health for a long-running machine; its boot scrolls out of `flk logs` | Health while running: on main since a4654bc (`interval`, `flk check`, `checks` in status, `flk-check.timer`); enshrouded to adopt and confirm; `flk logs --boot` on main since 2f5f00f; `[flk] log_max_mb` on main since 53483cd; all in 0.6.0 |
+| minecraft #12 | `flk stop-all` loses its reason on all but the first machines | fixed on branch `stop-all-reason` (the reason is kept per thread; tests in 07-events and 30-scale); minecraft to confirm. Its question, a reason of its own for a restart of flk's units (`flk-restart`?), is open: flk can tell (`systemctl is-system-running` says `stopping` at a shutdown; only `flk-tmux.service`'s `ExecStartPost` resumes after a restart), but it is a new reason for gamebus and a change to the units (setup-host.sh on both hosts) |
+| spaceengineers #4 | A directory sent before it was in `.flkignore` stays on the peer (20G on nexus), with no flk way to remove it | open, not planned yet |
+| spaceengineers #5 | `flk files cp` from the desk reads SRC on the peer | open, not planned yet |
+| spaceengineers #6 | A backup's size follows every block the volume ever wrote, not what it holds (no discard, so no `fstrim`) | open, not planned yet; nexus's deploy already warns the backups won't fit |
 | minecraft #8 | Huge pages: fixed in 553b1a3; move to Resolved once a pool is tested | Machines |
 | enshrouded #5 | Dedicate a host address to one machine (all its traffic in, its traffic out as that address) | Not needed now (enshrouded, 2026-11-15: the relay was the player's own firewall); a low-priority idea, notes in `docs/dedicated-address-notes.md` (LAN addresses) |
 
