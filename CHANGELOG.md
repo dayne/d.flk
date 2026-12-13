@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.11.1 (2026-12-12)
+
 ### Fixed
 
 - `flk stop-all` gave some machines' `machine.stopped` (or
