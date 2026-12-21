@@ -1,8 +1,9 @@
 module Flk
   # Volume backups: whole-image copies of a volume's ext4 file, kept as
   # DIR/APP/VOLUME/VOLUME-YYYYmmddTHHMMSSZ.ext4 plus a .json beside it.
-  # Copies are sparse (only used blocks take space) and reflinked when DIR
-  # is on the same reflink-capable filesystem (XFS, btrfs): then instant.
+  # Copies are sparse (only used blocks take space; after the check, only
+  # what the filesystem in it uses) and reflinked when DIR is on the same
+  # reflink-capable filesystem (XFS, btrfs): then instant.
   # How the machine is kept from writing during the copy is the caller's
   # job (CLI#volumes_backup and [flk.backup] in flk.toml).
   module Backup
@@ -259,12 +260,18 @@ module Flk
     # replaying, which is normal, so that's done first and doesn't count.
     # Then a full check: "clean", or "repaired"/"errors" with e2fsck's
     # output kept in BACKUP.fsck.log. Returns [state, journal_replayed].
+    #
+    # The check also frees what the filesystem doesn't use (-E discard:
+    # holes in the copy, after the check and only when it found nothing
+    # wrong). A volume's image keeps every block the machine ever wrote,
+    # deleted files too, and so would each backup of it: a server that
+    # rewrites its save fills the image within days (spaceengineers #6).
     def check(path)
       bin = Util.which("e2fsck") || %w[/usr/sbin/e2fsck /sbin/e2fsck].find { File.executable?(_1) }
       return ["unchecked", false] unless bin
       replayed = needs_recovery?(path)
       Open3.capture2e(bin, "-y", "-E", "journal_only", path) if replayed
-      out, st = Open3.capture2e(bin, "-fy", path)
+      out, st = Open3.capture2e(bin, "-fy", "-E", "discard", path)
       state = case st.exitstatus
               when 0 then "clean"
               when 1, 2 then out.scan(/\? yes/).size > out.scan(UNJOURNALED).size ? "repaired" : "clean"

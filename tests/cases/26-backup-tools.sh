@@ -176,6 +176,33 @@ test_failed_copy_is_reported_and_recorded() {
 
 # ---------- space ----------
 
+# spaceengineers #6: a volume's image keeps every block ever written
+# (deleted files too); the backup's check frees them in the copy, so a
+# backup takes what the filesystem holds. --no-check leaves the copy as
+# the image is.
+test_backup_takes_what_the_filesystem_holds() {
+  local d="$WORK/trim-$RUN_ID" src f
+  mkdir -p "$d"; head -c 60M /dev/urandom >"$d/old-save"; echo kept >"$d/kept.txt"
+  flk volumes create trim --size 1 --from-dir "$d" >/dev/null || fail "volume create failed"
+  rm -rf "$d"
+  src=$(vol_path trim)
+  /usr/sbin/debugfs -w -R "rm /old-save" "$src" >/dev/null 2>&1
+  [[ $(du -k "$src" | cut -f1) -gt 61440 ]] || fail "the image doesn't hold the deleted file's blocks: $(du -k "$src")"
+  flk volumes backup trim --no-check >/dev/null || fail "backup --no-check failed"
+  f=$(backups_json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["volume"] == "trim" }["path"]')
+  [[ $(du -k "$f" | cut -f1) -gt 61440 ]] || fail "--no-check changed the copy"
+  sleep 1.1
+  flk volumes backup trim >/dev/null || fail "backup failed"
+  f=$(backups_json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["volume"] == "trim" }["path"]')
+  [[ $(du -k "$f" | cut -f1) -lt 30720 ]] || fail "the backup still holds the deleted file: $(du -k "$f")"
+  assert_eq clean "$(backups_json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["volume"] == "trim" }["check"]')"
+  assert_eq kept "$(/usr/sbin/debugfs -R 'cat /kept.txt' "$f" 2>/dev/null)" "what the volume holds is in the backup"
+  /usr/sbin/e2fsck -fn "$f" >/dev/null 2>&1 || fail "the trimmed backup isn't clean"
+  [[ $(du -k "$src" | cut -f1) -gt 61440 ]] || fail "the volume itself was touched"
+  flk volumes verify trim >/dev/null || fail "verify failed on a trimmed backup"
+  flk volumes destroy trim >/dev/null
+}
+
 # In a user+mount namespace (no root): backup_dir on a small tmpfs. flk
 # wants the volume's used size U + 5% + 1GB free; a copy takes C (less:
 # zero blocks stay holes). Sized so that three copies fit, the fourth only

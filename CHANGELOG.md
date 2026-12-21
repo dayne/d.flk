@@ -26,6 +26,16 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+### Changed
+
+- A backup takes what the volume's filesystem holds, not every block
+  the volume ever wrote: the check of the copy (`e2fsck`) now frees
+  the blocks of deleted files in it. A server that rewrites its save
+  filled its volume's image within days, and each backup was that
+  size. `--no-check` leaves the copy as the image is. The volume
+  itself is not changed (and not smaller): a pause- or stop-mode copy
+  takes as long as before.
+
 ## 0.11.1 (2026-12-12)
 
 ### Fixed
