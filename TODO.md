@@ -45,7 +45,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | enshrouded #4 | `volumes backups` still lists copies that were pruned there | fixed in 56721dc (history.md) |
 | enshrouded #3 | No current health for a long-running machine; its boot scrolls out of `flk logs` | Health while running: on main since a4654bc (`interval`, `flk check`, `checks` in status, `flk-check.timer`); enshrouded to adopt and confirm; `flk logs --boot` on main since 2f5f00f; `[flk] log_max_mb` on main since 53483cd; all in 0.6.0 |
 | minecraft #12 | `flk stop-all` loses its reason on all but the first machines | fixed in 4d72782, on main and in 0.11.1 (2026-12-12): the reason is kept per thread; tests in 07-events and 30-scale; minecraft to confirm. Its question, a reason of its own for a restart of flk's units (`flk-restart`?), is open: flk can tell (`systemctl is-system-running` says `stopping` at a shutdown; only `flk-tmux.service`'s `ExecStartPost` resumes after a restart), but it is a new reason for gamebus and a change to the units (setup-host.sh on both hosts) |
-| spaceengineers #6 | A backup's size follows every block the volume ever wrote, not what it holds (no discard, so no `fstrim`) | three parts (plan agreed with Dayne 2026-12-21); 1 and 3 are on main and in 0.12.0 (2026-12-21); spaceengineers confirmed the first backup on nexus the same day (paused 0.1s, 2.34GB where the one before was 4.98GB; none with players on yet). 1: the backup's check frees unused blocks in the copy (fa1bb75). 3: with the volume on XFS/btrfs and the backups elsewhere, the machine waits only for a reflink beside the volume (a1ed5c6; tried on nexus 2026-12-21 with `flkt-bksize`, btrfs to XFS, 2GB, pause mode: paused 1.7s with 0.11.1, 0.0s with the branch, 7.0s in all; after deleting 1.5GB in the machine the backup took 0.5GB, not 2.1GB; the trial is destroyed). 2: discard passed to the volume's image: `[[mounts]] discard = true`, `flk volumes trim`, and a trim before each backup of a running machine; built on branch `volume-discard` (2026-12-21) after a trial on mud with `flkt-discard` (Firecracker 1.18.0 takes the drive, a trim took an image from 1266MB to 66MB, suspend and resume work); not merged, not tried on nexus. Beside flk: moving `sedata` onto the backups' XFS was proposed (`nexus:nexus.bm/nexus-mud.relay.md` #6); Dayne, 2026-12-21: that is for the Space Engineers and mud host sessions to coordinate, not for flk's developer |
+| spaceengineers #6 | A backup's size follows every block the volume ever wrote, not what it holds (no discard, so no `fstrim`) | three parts (plan agreed with Dayne 2026-12-21); 1 and 3 are on main and in 0.12.0 (2026-12-21); spaceengineers confirmed the first backup on nexus the same day (paused 0.1s, 2.34GB where the one before was 4.98GB; none with players on yet). 1: the backup's check frees unused blocks in the copy (fa1bb75). 3: with the volume on XFS/btrfs and the backups elsewhere, the machine waits only for a reflink beside the volume (a1ed5c6; tried on nexus 2026-12-21 with `flkt-bksize`, btrfs to XFS, 2GB, pause mode: paused 1.7s with 0.11.1, 0.0s with the branch, 7.0s in all; after deleting 1.5GB in the machine the backup took 0.5GB, not 2.1GB; the trial is destroyed). 2: discard passed to the volume's image: `[[mounts]] discard = true`, `flk volumes trim`, and a trim before each backup of a running machine; in 6b8cfd2, flk 0.13.0 (2026-12-21); tried on mud with `flkt-discard` (Firecracker 1.18.0 takes the drive, a trim took an image from 1266MB to 66MB, suspend and resume work) and on nexus with `flkt-trim` (btrfs volume, backups on XFS: an image went 2067MB to 567MB, a pause backup trimmed in 0.07s and paused 0.0s); no real app uses it yet, that is each app session's call. Beside flk: moving `sedata` onto the backups' XFS was proposed (`nexus:nexus.bm/nexus-mud.relay.md` #6); Dayne, 2026-12-21: that is for the Space Engineers and mud host sessions to coordinate, not for flk's developer |
 | spaceengineers #5 | `flk files cp` from the desk reads SRC on the peer | open, not planned yet; second priority: no way to put a desk file into a stopped machine's volume on a peer (cost a whole-volume restore on 2026-12-21) |
 | spaceengineers #8 | `flk logs -f` stays on a destroyed machine's console; the app's new machine is never followed | open, not planned yet; third. Cause confirmed (`cmd_logs` lists the files once, then `tail -F`); gamebus's follower is the one it hurts, at the next machine replacement |
 | spaceengineers #7 | `flk exec -- CMD -h ...` from the desk: "app not found" | open, not planned yet; fourth, worked around with `sh -c`; cause not found yet |
@@ -119,6 +119,31 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Asked by lazyflk, 2026-12-21 (its sprint 7: a host Backups tab
+  and a Disk screen that says what can be freed; lazyflk `TODO.md`).**
+  All additive; none blocks lazyflk, which shows less until they exist.
+  1. `flk images prune --dry-run --json` with bytes: what a prune would
+     free (`{ images: [{ id, bytes }], bytes }` or only the total).
+     Today the dry run gives a count.
+  2. podman's store in `flk disk --json` (accepted already from nexus's
+     agent, above): lazyflk would list it under "can be freed".
+  3. The images `volumes restore` keeps aside
+     (`VOLUME.ext4.before-restore-TIME`, spaceengineers #9) in
+     `flk disk --json`, with their bytes, and the command that removes
+     them in `help --all --json`.
+  4. In `flk disk --json`, for the state dir, the backup dir and
+     `backup_copy_to`: `device`, `fstype`, `free_bytes`, `reflink`
+     (true/false). lazyflk could say "the copy is on the same disk as
+     the backups" and "this backup stops the machine for the whole
+     copy" without reading the host itself.
+  5. Whether a volume is meant to be backed up. The schedule is a user
+     timer flk doesn't know, so a volume with no backup may be meant or
+     missed (on mud: `gate_tailscale`, `ncm`, `redditp/home`). An idea:
+     `[flk.backup] none = ["VOLUME"]` or a key on the mount, shown in
+     `volumes list --json`; lazyflk shows such volumes dim until then.
+  6. Maybe, only if lazyflk's Backups tab proves slow: every app's
+     backups in one call (`flk volumes backups --all --json`). It makes
+     one call per app today.
 - [ ] **Machine snapshots (flk 0.11.0, 2026-12-09).** To
   tell lazyflk, gamebus and flkforge: a machine's `state` (and
   `desired_state`) can be `suspended`: no process, a snapshot to go on

@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.13.0 (2026-12-21)
+
 Added:
 
 - `[[mounts]] discard = true` (flk only): the volume's drive takes
