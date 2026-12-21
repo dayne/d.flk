@@ -444,6 +444,42 @@ test_if_changed_skips_when_nothing_is_new() {
   assert_contains "$out" "nothing new since $was " "counted from the newest good backup"
 }
 
+# spaceengineers #11: each volume by itself. A kept volume nobody writes
+# isn't copied again because another one of the app has changed.
+test_if_changed_skips_an_idle_volume_by_itself() {
+  host_conf; set_changed ''
+  local out kept_was data_was
+  count() { flk volumes backups "$1" --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size'; }
+  flk volumes create kept --size 1 >/dev/null || fail "volume create failed"
+  # a volume with no backup yet is backed up; the idle one beside it is not
+  sleep 1; flk volumes backup data >/dev/null || fail "backup failed"
+  data_was=$(newest_file)
+  out=$(flk volumes backup --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "kept has no good backup yet: backing up"
+  assert_contains "$out" "data: nothing new since $data_was"
+  assert_eq "$data_was" "$(newest_file)" "data, idle, got no backup"
+  assert_eq 1 "$(count kept)" "kept's first backup"
+  kept_was=$(flk volumes backups kept --json | json_get 0.file)
+  # data is written, kept is not: only data is backed up
+  sleep 1; touch "$(vol_path data)"
+  out=$(flk volumes backup --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "kept: nothing new since $kept_was (no machine running, and the volume wasn't written since); no backup made"
+  [[ $(newest_file) != "$data_was" ]] || fail "the written volume wasn't backed up: $out"
+  assert_eq 1 "$(count kept)" "the idle volume wasn't copied again"
+  [[ $(flk volumes backups kept --json | json_get 0.checked_at) != null ]] || fail "no checked_at on the idle volume's backup"
+  assert_contains "$(flk events | grep backup.skipped | tail -1)" "kept: nothing new since $kept_was"
+  # the app's test is asked about the written one only
+  data_was=$(newest_file); sleep 1; touch "$(vol_path data)"
+  set_changed 'test "$FLK_VOLUMES" = data && echo nobody played && exit 10'
+  out=$(flk volumes backup --if-changed) || fail "--if-changed failed: $out"
+  assert_contains "$out" "data: nothing new since $data_was (changed hook: nobody played)"
+  assert_contains "$out" "kept: nothing new since $kept_was (no machine running"
+  assert_eq 1 "$(count kept)" "still one backup of kept"
+  set_changed ''
+  flk volumes destroy kept >/dev/null
+  rm -rf "$BK/$APP/kept"
+}
+
 # The host's age checks count from the last "still current", so a quiet
 # week doesn't warn, and a job that died does. A skip also makes a copy
 # that is missing.

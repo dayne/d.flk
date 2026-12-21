@@ -26,6 +26,17 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Fixed:
+
+- `flk volumes backup --if-changed` with several volumes decides for each
+  one by itself. Before, one changed volume meant a backup of all of
+  them, so an app's kept, unattached volumes were copied again every
+  time its running one had changed. Now a volume no machine is running
+  on, whose image wasn't written since its newest good backup, is
+  skipped (`backup.skipped`, `checked_at`) while the others are backed
+  up; the `[flk.backup] changed` hook is asked only about the others
+  (`FLK_VOLUMES`). (spaceengineers #11)
+
 ## 0.12.0 (2026-12-21)
 
 Backups: as big as what the volume holds, and on XFS or btrfs the

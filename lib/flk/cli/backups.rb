@@ -36,8 +36,17 @@ module Flk
         plan = plan.merge("mode" => o[:mode])
       end
       keep = Backup.keep(plan, o)
-      return if o[:if_changed] && backup_skipped?(a, vols, root, plan, cfg&.dir || Dir.pwd, copy: !o[:no_copy])
-      failed = vols.reject do |v|
+      total = vols.size
+      missed = []
+      if o[:if_changed]
+        vols, missed = backup_changed(a, vols, root, plan, cfg&.dir || Dir.pwd, copy: !o[:no_copy])
+        if vols.empty?
+          raise Error, "#{missed.size} of #{total} copies failed (see above)" if missed.any?
+          next_step("flk volumes backups")
+          return
+        end
+      end
+      failed = missed + vols.reject do |v|
         backup_one(a, v, root, plan, keep, cfg&.dir || Dir.pwd, check: !o[:no_check])
         if (dest = Host.settings["backup_copy_to"]) && !o[:no_copy]
           copy_one(a, v, root, Backup.copy_dest!(dest), nil, Backup.copy_keep)
@@ -50,7 +59,7 @@ module Flk
                     fields: { "volume" => v["name"], "step" => backup_step(e.message) })
         false
       end
-      raise Error, "#{failed.size} of #{vols.size} volume backups failed (see above)" if failed.any?
+      raise Error, "#{failed.size} of #{total} volume backups failed (see above)" if failed.any?
       next_step("flk volumes backups#{" --to #{o[:to]}" if o[:to]}")
     end
 
@@ -69,48 +78,54 @@ module Flk
 
     SKIP_CODE = 10 # the [flk.backup] changed hook's "nothing new"
 
-    # backup --if-changed: is there nothing new in any of these volumes
-    # since its newest good backup? Then no backup is made: each of those
-    # backups gets "checked_at" (the host's backup-age checks count from
-    # it, so a quiet week doesn't warn but a dead job does), a
-    # backup.skipped event goes out, and a copy to backup_copy_to that is
-    # missing is made. All volumes or none: one run stops the machine once.
+    # backup --if-changed: which of these volumes have something new since
+    # their newest good backup? Returns those, and the skipped ones whose
+    # missing copy to backup_copy_to failed. A volume with nothing new gets
+    # no backup: its newest good one gets "checked_at" (the host's
+    # backup-age checks count from it, so a quiet week doesn't warn but a
+    # dead job does), a backup.skipped event goes out, and a copy to
+    # backup_copy_to that is missing is made.
     #
-    # Nothing new means, per volume: no machine is running on it and its
-    # image hasn't been written since that backup; or the app's own test
-    # ([flk.backup] changed) exits SKIP_CODE. Any other exit, a failing or
-    # hanging hook, or a volume with no good backup yet: back up.
-    def backup_skipped?(a, vols, root, plan, hook_dir, copy:)
+    # Each volume by itself:
+    # - no good backup yet: back up.
+    # - idle (no machine is running on it and its image hasn't been
+    #   written since that backup): skip, whatever the others do. A kept,
+    #   unattached volume isn't copied again each time the app's running
+    #   one changed.
+    # - the rest (a machine runs on it, or it was written): the app's own
+    #   test ([flk.backup] changed) is asked once for all of them. Exit
+    #   SKIP_CODE skips them; any other exit, a failing or hanging hook, or
+    #   no hook: back them up.
+    def backup_changed(a, vols, root, plan, hook_dir, copy:)
       newest = vols.to_h { |v| [v["id"], Backup.list(root, a.name, v).find { Backup.good?(_1) }] }
-      if (v = vols.find { newest[_1["id"]].nil? })
-        puts "  #{v['name']} has no good backup yet: backing up"
-        return false
-      end
+      fresh, known = vols.partition { newest[_1["id"]].nil? }
+      fresh.each { puts "  #{_1['name']} has no good backup yet: backing up" }
       why = {}
-      ask = vols.reject do |v|
+      idle, ask = known.partition do |v|
         made = Backup.time_of(newest[v["id"]]["created_at"])
-        idle = volume_user(a, v).nil? && File.exist?(v["path"]) && made && File.mtime(v["path"]) <= made
-        why[v["id"]] = "no machine running, and the volume wasn't written since" if idle
-        idle
+        volume_user(a, v).nil? && File.exist?(v["path"]) && made && File.mtime(v["path"]) <= made
       end
-      if ask.any?
-        cmd = plan["changed"] or return false
+      idle.each { why[_1["id"]] = "no machine running, and the volume wasn't written since" }
+      if ask.any? && (cmd = plan["changed"])
         oldest = ask.map { Backup.time_of(newest[_1["id"]]["created_at"]) }.compact.min
         puts "==> Anything new? #{cmd}"
         code, out = Backup.run_hook_status(cmd, hook_dir, { "FLK_APP" => a.name, "FLK_VOLUMES" => ask.map { _1["name"] }.join(" "),
                                                             "FLK_NEWEST_BACKUP" => oldest.utc.iso8601,
                                                             "FLK_NEWEST_BACKUP_EPOCH" => oldest.to_i.to_s })
         out.each_line { puts "    #{_1.scrub.chomp}" }
-        unless code == SKIP_CODE
+        if code == SKIP_CODE
+          said = out.scrub.lines.map(&:strip).reject(&:empty?).last
+          ask.each { why[_1["id"]] = said ? "changed hook: #{said}" : "the changed hook said so" }
+          idle += ask
+          ask = []
+        else
           puts "  #{code.nil? ? 'the hook timed out' : "exit #{code}"}: backing up" \
                "#{" (only exit #{SKIP_CODE} skips)" unless code&.zero?}"
-          return false
         end
-        said = out.scrub.lines.map(&:strip).reject(&:empty?).last
-        ask.each { why[_1["id"]] = said ? "changed hook: #{said}" : "the changed hook said so" }
       end
+      skip = vols.select { |v| idle.include?(v) } # in the order asked for
       dest = (d = Host.settings["backup_copy_to"]) && copy ? Backup.copy_dest!(d) : nil
-      failed = vols.reject do |v|
+      missed = skip.reject do |v|
         b = newest[v["id"]]
         Backup.update_meta(b["path"], "checked_at" => Util.now, "checked_detail" => why[v["id"]])
         puts "==> #{a.name}/#{v['name']}: nothing new since #{b['file']} (#{why[v['id']]}); no backup made"
@@ -127,9 +142,7 @@ module Flk
                                           fields: { "volume" => v["name"], "to" => dest })
         false
       end
-      raise Error, "#{failed.size} of #{vols.size} copies failed (see above)" if failed.any?
-      next_step("flk volumes backups")
-      true
+      [vols - skip, missed]
     end
 
     # Returns the backup's path. fast: the machine is stopped for us (a

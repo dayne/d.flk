@@ -283,6 +283,8 @@ in `flk events`). What "new" means:
   `[flk.backup] changed = "bin/anyone-played"`: exit 10 for "nothing
   new", anything else backs up (`flk help --all`, Config). Without the
   hook a running machine is always backed up.
+Each volume is judged by itself: with no volume named, a kept volume
+nobody writes is skipped while the app's running one is backed up.
 A skip marks the newest backup as still current, and `flk doctor`'s
 backup-age warnings count from that, so they stay quiet through a quiet
 month and still show a job that died. If that backup's copy to

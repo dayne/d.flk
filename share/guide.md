@@ -325,7 +325,9 @@ To ask whether this flk has a setting, look for its `key` (such as
   with `FLK_APP`, `FLK_VOLUMES` and `FLK_NEWEST_BACKUP` (that backup's
   time; `FLK_NEWEST_BACKUP_EPOCH` in seconds), and its last line is the
   reason in the `backup.skipped` event. A volume no machine is running on
-  needs no hook: nothing is new if its image wasn't written since. A
+  needs no hook: nothing is new if its image wasn't written since, and
+  it is skipped by itself while the app's other volumes are backed up
+  (the hook is asked about those only). A
   skip marks the backup as still current (`checked_at` in `volumes
   backups --json`), which is what the host's backup-age checks count
   from. Backups by hand and before a deploy never ask.
