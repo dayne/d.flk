@@ -353,6 +353,17 @@ test_huge_pages_option() {
   assert_contains "$out" "whole 2MB steps"
 }
 
+# [[mounts]] discard (flk only): true or false, and only there when on.
+test_mounts_discard_option() {
+  stage_app mcshadow
+  assert_eq null "$(config | json_get machine_config.mount_specs.0.discard)" "default"
+  sed -i 's|^\(\s*\)destination = "/data"|&\n\1discard = true|' "$APP_DIR/flk.toml"
+  assert_eq true "$(config | json_get machine_config.mount_specs.0.discard)" "on"
+  toml_set 'discard' 'discard = "yes"'
+  local out; out=$(config 2>&1) && fail "accepted discard = \"yes\""
+  assert_contains "$out" "[[mounts]] discard must be true or false"
+}
+
 # flk config set / unset (lazyflk's host settings form): lists for bind,
 # removing a key, and nothing written when the result doesn't check out.
 test_config_set_and_unset() {

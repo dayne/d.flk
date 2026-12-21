@@ -178,6 +178,55 @@ module Flk
       next_step(v["attached_machine"] ? "flk machine start #{v['attached_machine']}" : "flk deploy")
     end
 
+    # The running machine using v and its mount, when a trim can be asked
+    # of it; else raises Error with why not.
+    def trim_target!(a, v)
+      m = volume_user(a, v) or
+        raise Error, "#{v['name']}: no machine is running on it (the machine's own filesystem does the trim)"
+      mt = Array(m.config["mounts"]).find { _1["volume"] == v["id"] }
+      unless mt && mt["discard"]
+        raise Error, "#{v['name']}: machine #{m.id} doesn't pass discards on to it; " \
+                     "set discard = true in its [[mounts]] in flk.toml, then flk deploy"
+      end
+      [m, mt]
+    end
+
+    # Trims v in its running machine. { volume, machine, trimmed_bytes
+    # (what the guest discarded), freed_bytes (what the image gave back to
+    # the host), bytes_used (the image now), seconds }.
+    def trim_volume(a, v)
+      m, mt = trim_target!(a, v)
+      before = Backup.used_bytes(v["path"])
+      t = Time.now
+      n = Agent.trim(m, mt["destination"])
+      after = Backup.used_bytes(v["path"])
+      { "volume" => v["name"], "machine" => m.id, "trimmed_bytes" => n, "freed_bytes" => [before - after, 0].max,
+        "bytes_used" => after, "seconds" => (Time.now - t).round(2) }
+    end
+
+    def volumes_trim(args, o)
+      a = app
+      vols = backup_volumes(a, args)
+      if args.empty?
+        vols = vols.select do |v|
+          trim_target!(a, v)
+        rescue Error
+          false
+        end
+        if vols.empty?
+          raise Error, "#{a.name} has no volume to trim: it takes a running machine and discard = true in the volume's [[mounts]] " \
+                       "(flk help volumes trim)"
+        end
+      end
+      done = vols.map { trim_volume(a, _1) }
+      return puts(JSON.pretty_generate(done)) if o[:json]
+      done.each do |r|
+        puts "#{Util.green('✔')} #{r['volume']}: #{Backup.gb(r['freed_bytes'])} given back to the host in #{r['seconds']}s; " \
+             "its image now takes #{Backup.gb(r['bytes_used'])}"
+      end
+      next_step("flk disk")
+    end
+
     def set_volume_size(a, v, path)
       vols = a.volumes
       vols.find { _1["id"] == v["id"] }["size_gb"] = (File.size(path) / 1024.0**3).ceil

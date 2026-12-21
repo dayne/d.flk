@@ -167,6 +167,7 @@ module Flk
       _path, e = resolve(img, dest)
       h = { "source" => spec["source"], "destination" => dest, "in_image" => !e.nil? }
       h["seed"] = true if spec["seed"]
+      h["discard"] = true if spec["discard"]
       return h unless e
       entries = e.dir? ? VolFS.list(img, dest).reject { _1.name == "lost+found" }.size : nil
       h.merge("type" => e.type, "uid" => e.uid, "gid" => e.gid, "entries" => entries)

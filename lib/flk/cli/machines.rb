@@ -396,6 +396,7 @@ module Flk
           raise Error, "no unattached volume named '#{s['source']}'; create one: flk volumes create #{s['source']} --size 1"
         v["attached_machine"] = mid
         { "volume" => v["id"], "destination" => s["destination"] }.merge(s["seed"] ? { "seed" => true } : {})
+                                                                  .merge(s["discard"] ? { "discard" => true } : {})
       end
       a.save_volumes(vols)
       out

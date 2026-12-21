@@ -38,12 +38,16 @@ module Flk
     def cmd        = argv(data.dig("experimental", "cmd"))
 
     # seed (flk only): fill the volume, while it's empty, with what the
-    # image has at destination (VolFS.seed!). The key is only there when on.
+    # image has at destination (VolFS.seed!). discard (flk only): the
+    # volume's drive takes discards, so a trim in the machine frees blocks
+    # in its image (VM.drives). Each key is only there when on.
     def mounts
       [data["mounts"]].flatten.compact.map do |m|
         h = { "source" => m["source"].to_s, "destination" => m["destination"].to_s }
         raise Error, "[[mounts]] seed must be true or false (got '#{m['seed']}')" unless [nil, true, false].include?(m["seed"])
         h["seed"] = true if m["seed"]
+        raise Error, "[[mounts]] discard must be true or false (got '#{m['discard']}')" unless [nil, true, false].include?(m["discard"])
+        h["discard"] = true if m["discard"]
         h
       end
     end

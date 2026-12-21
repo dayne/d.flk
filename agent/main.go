@@ -14,11 +14,14 @@
 // request (JSON {"op": ...}), answered with one 'A' (JSON) or 'F' (why
 // not) and nothing more. flk uses these around a snapshot:
 //
-//	{"op":"caps"}           -> {"version":5,"ops":["caps","sync","clock"]}
+//	{"op":"caps"}           -> {"version":6,"ops":["caps","sync","clock","trim"]}
 //	{"op":"sync"}           -> {} once sync(2) has returned
 //	{"op":"clock","ns":N}   -> {} with the wall clock set to N nanoseconds
 //	                           since 1970 (a restored guest's clock is
 //	                           where it was paused)
+//
+//	{"op":"trim","path":P}  -> {"bytes":N}: the filesystem mounted at P
+//	                           discarded its free blocks (FITRIM)
 //
 // An agent from before these closes the connection on 'C'.
 //
@@ -257,8 +260,9 @@ func serve(f *os.File) {
 // The command, and either the pty master (tty) or the stdin pipe's write end.
 func control(c *conn, p []byte) {
 	var q struct {
-		Op string `json:"op"`
-		Ns int64  `json:"ns"`
+		Op   string `json:"op"`
+		Ns   int64  `json:"ns"`
+		Path string `json:"path"`
 	}
 	if err := json.Unmarshal(p, &q); err != nil {
 		c.send('F', []byte("bad request: "+err.Error()))
@@ -266,7 +270,7 @@ func control(c *conn, p []byte) {
 	}
 	switch q.Op {
 	case "caps":
-		c.send('A', []byte(`{"version":5,"ops":["caps","sync","clock"]}`))
+		c.send('A', []byte(`{"version":6,"ops":["caps","sync","clock","trim"]}`))
 	case "sync":
 		syscall.Sync()
 		c.send('A', []byte("{}"))
@@ -278,6 +282,13 @@ func control(c *conn, p []byte) {
 			c.send('F', []byte("clock: "+err.Error()))
 		} else {
 			c.send('A', []byte("{}"))
+		}
+	case "trim":
+		n, err := trim(q.Path)
+		if err != nil {
+			c.send('F', []byte("trim "+q.Path+": "+err.Error()))
+		} else {
+			c.send('A', []byte(fmt.Sprintf(`{"bytes":%d}`, n)))
 		}
 	default:
 		c.send('F', []byte("unknown op "+q.Op))
@@ -421,6 +432,26 @@ func lookupUser(s string) (*syscall.Credential, string, error) {
 		gid = g
 	}
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, home, nil
+}
+
+// trim tells the filesystem mounted at path to discard its free blocks
+// (FITRIM, what fstrim does), which a volume with discard passes on to
+// its image on the host. Returns the bytes the filesystem discarded.
+func trim(path string) (uint64, error) {
+	if path == "" {
+		return 0, fmt.Errorf("no path given")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	r := struct{ start, length, minlen uint64 }{0, ^uint64(0), 0}
+	const fitrim = 0xC0185879 // _IOWR('X', 121, struct fstrim_range)
+	if err := ioctl(f.Fd(), fitrim, uintptr(unsafe.Pointer(&r))); err != nil {
+		return 0, err
+	}
+	return r.length, nil
 }
 
 func ioctl(fd uintptr, req uintptr, arg uintptr) error {

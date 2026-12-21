@@ -112,6 +112,18 @@ module Flk
       io&.close
     end
 
+    # Has the filesystem mounted at dest in m discard its free blocks
+    # (the agent's trim, fstrim's ioctl). Returns the bytes it discarded;
+    # raises Error when this agent has no trim (it is from before flk
+    # 0.13) or the guest refuses.
+    def trim(m, dest)
+      unless Array(control(m, "caps", timeout: 5)&.dig("ops")).include?("trim")
+        raise Error, "the agent in machine #{m.id} can't trim: its release was built before flk had it (redeploy: flk deploy)"
+      end
+      r = control(m, "trim", { "path" => dest }, timeout: 120) or raise Error, "the agent in machine #{m.id} didn't answer the trim"
+      r["bytes"].to_i
+    end
+
     # Can m's agent do what a snapshot needs (sync before, the clock after)?
     def snapshot_ready?(m) = (%w[sync clock] - Array(control(m, "caps", timeout: 5)&.dig("ops"))).empty?
 

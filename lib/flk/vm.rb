@@ -31,6 +31,17 @@ module Flk
        Net.kernel_ip_arg(m.tap_index, m.name), m.config["kernel_args"]].compact.join(" ")
     end
 
+    # [major, minor] of the firecracker here, or nil when it won't say.
+    def firecracker_version
+      out, st = Open3.capture2e(firecracker_bin, "--version")
+      st.success? && out[/v?(\d+)\.(\d+)\.\d+/] ? [$1.to_i, $2.to_i] : nil
+    rescue SystemCallError
+      nil
+    end
+
+    # A drive takes discards ([[mounts]] discard = true) since this one.
+    DISCARD_SINCE = [1, 17].freeze
+
     # Drive order fixes guest device names: rootfs=vda, config=vdb, volumes=vdc+
     def drives(m)
       d = [
@@ -39,7 +50,7 @@ module Flk
       ]
       m.config["mounts"].each_with_index do |mt, i|
         d << { "drive_id" => "vol#{i}", "path_on_host" => m.app.volume!(mt["volume"])["path"],
-               "is_root_device" => false, "is_read_only" => false }
+               "is_root_device" => false, "is_read_only" => false }.merge(mt["discard"] ? { "discard" => true } : {})
       end
       d
     end
@@ -105,6 +116,10 @@ module Flk
       end
       if (why = huge_pages_short(huge_pages_needed(m.config), huge_pool[:available]))
         raise Error, "machine #{m.id} #{why}"
+      end
+      if m.config["mounts"].any? { _1["discard"] } && (fc = firecracker_version) && (fc <=> DISCARD_SINCE).negative?
+        raise Error, "[[mounts]] discard = true needs Firecracker #{DISCARD_SINCE.join('.')} or newer (this is #{fc.join('.')}); " \
+                     "update it (#{Util.setup_host_cmd}) or take the key out"
       end
       m.config["mounts"].each do |mt|
         v = m.app.volume!(mt["volume"])
