@@ -174,7 +174,80 @@ test_failed_copy_is_reported_and_recorded() {
   host_conf
 }
 
+# nexus's agent, 2026-12-21: backups with no copy anywhere else were
+# nobody's news. Doctor says so, and which volumes share their backups'
+# filesystem.
+test_doctor_warns_without_a_copy_elsewhere() {
+  host_conf
+  local row; row=$(flk doctor --json | ruby -rjson -e 'puts JSON.generate(JSON.parse($stdin.read)["checks"].find { _1["id"] == "backup_copies" })')
+  assert_eq warn "$(json_get status <<<"$row")" "status without backup_copy_to"
+  assert_contains "$(json_get label <<<"$row")" "backup_copy_to isn't set"
+  assert_contains "$(json_get hint <<<"$row")" "flk config set backup_copy_to="
+  if [[ $(stat -c %d "$BK") == $(stat -c %d "$(vol_path data)") ]]; then
+    assert_contains "$(json_get label <<<"$row")" "on their volume's own filesystem: " "same filesystem named"
+    assert_contains "$(json_get label <<<"$row")" "$APP/data"
+  fi
+  local off="$OFF-warn"; mkdir -p "$off" # its own: later tests count what is at $OFF
+  host_conf "backup_copy_to = \"$off\""
+  flk volumes copy data >/dev/null || fail "copy failed"
+  assert_eq pass "$(flk doctor --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["checks"].find { _1["id"] == "backup_copies" }["status"]')" "with a copy"
+  host_conf; rm -rf "$off"
+}
+
 # ---------- space ----------
+
+# spaceengineers #6: what a backup does while its machine waits. A
+# reflink into the backup dir when it can; else one beside the volume,
+# copied to the backup dir afterwards; else the whole copy at once.
+test_grab_takes_the_shortest_way() {
+  local d="$WORK/grab-$RUN_ID"; mkdir -p "$d/vol" "$d/bk"
+  head -c 3M /dev/urandom >"$d/vol/v.ext4"
+  local got; got=$(cd "$d" && FLK_CP="$TESTS/lib/fake-reflink-cp" ruby -I"$FLK_SRC/lib" -rflk -e '
+    B = Flk::Backup
+    same = ->(a, b) { File.exist?(b) && FileUtils.identical?(a, b) }
+    out = []
+    File.write("vol/v.ext4.backup-snap", "left by a backup that was cut off")
+    out << B.grab("vol/v.ext4", "vol/same-dir.ext4").inspect << same.call("vol/v.ext4", "vol/same-dir.ext4")
+    out << File.exist?("vol/v.ext4.backup-snap")
+    aside = B.grab("vol/v.ext4", "bk/a.ext4")
+    out << aside << File.exist?("bk/a.ext4") << same.call("vol/v.ext4", aside)
+    File.write("vol/v.ext4", "the machine runs again and writes")   # the copy is of the volume as it was
+    B.finish(aside, "bk/a.ext4")
+    out << File.size("bk/a.ext4") << File.exist?(aside) << Dir["bk/*.partial"].size
+    ENV["FLK_FAKE_REFLINK"] = "none"
+    out << B.grab("vol/v.ext4", "bk/b.ext4").inspect << same.call("vol/v.ext4", "bk/b.ext4") << File.exist?("vol/v.ext4.backup-snap")
+    puts out.join(" ")
+  ') || fail "grab failed: $got"
+  rm -rf "$d"
+  assert_eq "nil true false vol/v.ext4.backup-snap false true $((3 * 1024 * 1024)) false 0 nil true false" "$got"
+}
+
+# spaceengineers #6: a volume's image keeps every block ever written
+# (deleted files too); the backup's check frees them in the copy, so a
+# backup takes what the filesystem holds. --no-check leaves the copy as
+# the image is.
+test_backup_takes_what_the_filesystem_holds() {
+  local d="$WORK/trim-$RUN_ID" src f
+  mkdir -p "$d"; head -c 60M /dev/urandom >"$d/old-save"; echo kept >"$d/kept.txt"
+  flk volumes create trim --size 1 --from-dir "$d" >/dev/null || fail "volume create failed"
+  rm -rf "$d"
+  src=$(vol_path trim)
+  /usr/sbin/debugfs -w -R "rm /old-save" "$src" >/dev/null 2>&1
+  [[ $(du -k "$src" | cut -f1) -gt 61440 ]] || fail "the image doesn't hold the deleted file's blocks: $(du -k "$src")"
+  flk volumes backup trim --no-check >/dev/null || fail "backup --no-check failed"
+  f=$(backups_json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["volume"] == "trim" }["path"]')
+  [[ $(du -k "$f" | cut -f1) -gt 61440 ]] || fail "--no-check changed the copy"
+  sleep 1.1
+  flk volumes backup trim >/dev/null || fail "backup failed"
+  f=$(backups_json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["volume"] == "trim" }["path"]')
+  [[ $(du -k "$f" | cut -f1) -lt 30720 ]] || fail "the backup still holds the deleted file: $(du -k "$f")"
+  assert_eq clean "$(backups_json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["volume"] == "trim" }["check"]')"
+  assert_eq kept "$(/usr/sbin/debugfs -R 'cat /kept.txt' "$f" 2>/dev/null)" "what the volume holds is in the backup"
+  /usr/sbin/e2fsck -fn "$f" >/dev/null 2>&1 || fail "the trimmed backup isn't clean"
+  [[ $(du -k "$src" | cut -f1) -gt 61440 ]] || fail "the volume itself was touched"
+  flk volumes verify trim >/dev/null || fail "verify failed on a trimmed backup"
+  flk volumes destroy trim >/dev/null
+}
 
 # In a user+mount namespace (no root): backup_dir on a small tmpfs. flk
 # wants the volume's used size U + 5% + 1GB free; a copy takes C (less:

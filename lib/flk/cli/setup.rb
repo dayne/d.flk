@@ -526,8 +526,10 @@ module Flk
     end
 
     # With backup_copy_to: is every backed-up volume's newest copy recent?
+    # Without it, and with backups: they are all on this machine, some
+    # perhaps on their volume's own disk, and nothing said so.
     def backup_copy_check(record, root)
-      dest = Host.settings["backup_copy_to"] or return
+      dest = Host.settings["backup_copy_to"] or return no_backup_copy_check(record, root)
       days = (Host.settings["backup_copy_warn_days"] || 8).to_f
       stale = App.all.flat_map do |a|
         a.volumes.filter_map do |v|
@@ -543,6 +545,17 @@ module Flk
       else
         record["backup_copies", "backups are copied to #{dest}", "pass", nil]
       end
+    end
+
+    def no_backup_copy_check(record, root)
+      vols = App.all.flat_map { |a| a.volumes.select { Backup.list(root, a.name, _1).any? }.map { [a, _1] } }
+      return if vols.empty?
+      same = vols.select { |_a, v| File.exist?(v["path"].to_s) && Backup.same_fs?(v["path"], root) }
+                 .map { |a, v| "#{a.name}/#{v['name']}" }
+      label = "backups are only in #{root}: no copy on another disk or host (backup_copy_to isn't set)"
+      label += "; on their volume's own filesystem: #{same.join(', ')}" if same.any?
+      record["backup_copies", label, "warn",
+             "flk config set backup_copy_to=/another/disk/flk (or HOST:DIR over ssh), then flk -a APP volumes copy; flk help operate"]
     end
 
     # Optional: flk exec / ssh console need the agent in new releases.

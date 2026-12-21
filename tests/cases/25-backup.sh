@@ -86,6 +86,32 @@ test_keep_prunes_oldest() {
   assert_eq "$newest" "$(backups_json | json_get 1.file)" "the previous newest is kept"
 }
 
+# spaceengineers #6: the volume on a filesystem with reflinks, the backups
+# on another disk. The machine is frozen only for a reflink beside the
+# volume; the copy to the backup dir is made from that when it runs again.
+test_pause_is_only_a_reflink_beside_the_volume() {
+  local bk="$BK-aside" boots out src row; boots=$(mcq flk.boots)
+  mkdir -p "$bk"
+  src=$(flk volumes list --json | json_get 0.path)
+  out=$(FLK_CP="$TESTS/lib/fake-reflink-cp" flk volumes backup --to "$bk" --mode pause) || fail "pause backup failed: $out"
+  assert_contains "$out" "beside it (a reflink)"
+  assert_contains "$out" "machine paused"
+  assert_contains "$out" "fsck: clean"
+  [[ ! -e $src.backup-snap ]] || fail "the reflink beside the volume was left behind"
+  row=$(flk volumes backups --to "$bk" --json | json_get 0)
+  [[ $(json_get window_seconds <<<"$row") =~ ^[0-9.]+$ ]] || fail "no window_seconds in the backup's row: $row"
+  [[ $(ev_field backup.succeeded window_secs) =~ ^[0-9.]+$ ]] || fail "no window_secs in the backup event"
+  /usr/sbin/debugfs -R "cat /world/level.json" "$(json_get path <<<"$row")" 2>/dev/null | grep -q '"console_saves"' ||
+    fail "the backup doesn't hold the world"
+  wait_mc 10
+  assert_eq "$boots" "$(mcq flk.boots)" "same boot"
+  # no reflinks anywhere: the copy is made while it is frozen, as before
+  out=$(FLK_CP="$TESTS/lib/fake-reflink-cp" FLK_FAKE_REFLINK=none flk volumes backup --to "$bk" --mode pause) || fail "pause backup failed: $out"
+  [[ $out != *"beside it"* ]] || fail "copied from a reflink that can't be: $out"
+  assert_contains "$out" "fsck: clean"
+  rm -rf "$bk"
+}
+
 test_restore_needs_a_stopped_machine() {
   local out
   out=$(flk volumes restore world --to "$BK" 2>&1) && fail "restored under a running machine"
@@ -98,7 +124,8 @@ test_restore_brings_back_the_backup() {
     ruby -rjson -e 'puts JSON.parse($stdin.read)["boots"]')
   flk machine restart "$m" >/dev/null; wait_mc 60 # one more boot that the backup doesn't have
   flk machine stop "$m" >/dev/null
-  flk volumes restore world --to "$BK" | grep -q "previous image is kept" || fail "no note about the kept image"
+  local out; out=$(flk volumes restore world --to "$BK") || fail "restore failed: $out" # (no | grep -q: it leaves at its match, and flk's next line fails on the closed pipe)
+  assert_contains "$out" "previous image is kept" "note about the kept image"
   ls "$(flk volumes list --json | json_get 0.path)".before-restore-* >/dev/null || fail "old image not kept"
   flk machine start "$m" >/dev/null; wait_mc 60
   assert_eq $((b + 1)) "$(mcq flk.boots)" "boots after restore (backup's count + this boot)"

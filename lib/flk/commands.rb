@@ -519,7 +519,10 @@ module Flk
                     "by default its machine is stopped for the copy and started again; " \
                     "mode = \"live\" with pre/post hooks (e.g. save-off / save-on) copies while it runs.",
                     "Copies are sparse, and instant on XFS/btrfs when the backup dir shares the volume's filesystem. " \
-                    "The copy is checked with e2fsck (a copy of a running machine gets its journal replayed).",
+                    "With the volume on XFS/btrfs and the backup dir on another disk, the machine is stopped or paused only " \
+                    "for an instant copy beside the volume; the copy to the backup dir follows once it runs again. " \
+                    "The copy is checked with e2fsck (a copy of a running machine gets its journal replayed), which also frees " \
+                    "the blocks of deleted files in it: a backup takes what the volume holds (df), not all it ever wrote.",
                     "With backup_copy_to in ~/.config/flk/host.toml, the new backup is then copied there too " \
                     "(see flk volumes copy); a failed copy makes the command fail, but the backup is kept."] },
           { name: "copy", args: "[ID|NAME...]",

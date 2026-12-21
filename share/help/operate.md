@@ -174,7 +174,9 @@ if a disk isn't covered, e.g. a `nofail` or network mount: then re-run
 checks the values; `flk config show --host` prints the file.)
 
 Then `flk volumes backup` copies all of the app's volumes there (sparse:
-only used space), checks each copy with e2fsck, and deletes the oldest past
+only used space), checks each copy with e2fsck (which also frees the blocks
+of deleted files in the copy, so a backup is as big as what `df` shows in
+the machine, not as all the volume ever wrote), and deletes the oldest past
 `keep` (one a day or a week can stay longer: "A longer history" below). By default the machine is stopped for the copy and started again
 (seconds to minutes of downtime, by size); `[flk.backup]` in flk.toml can
 copy while it runs instead, with hooks that make the app save and pause

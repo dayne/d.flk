@@ -1,0 +1,10 @@
+#!/bin/bash
+# cp for the tests (FLK_CP): the test hosts have no filesystem with
+# reflinks, so `cp --reflink=always SRC DST` "works" here as a plain
+# sparse copy when both are in one directory, and fails otherwise (as a
+# reflink across two filesystems does). FLK_FAKE_REFLINK=none: never.
+if [[ $1 == --reflink=always && $# -eq 3 ]]; then
+  [[ ${FLK_FAKE_REFLINK:-} != none && $(dirname "$(readlink -f "$2")") == $(dirname "$(readlink -f "$3")") ]] || exit 1
+  exec cp --sparse=always "$2" "$3"
+fi
+exec cp "$@"
