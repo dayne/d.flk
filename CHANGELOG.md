@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.13.1 (2026-12-21)
+
 Fixed:
 
 - The first copy of a volume to a remote `backup_copy_to` (HOST:DIR) no
