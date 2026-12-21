@@ -272,6 +272,17 @@ On a schedule, with a systemd user timer (no root;
 
     systemctl --user daemon-reload && systemctl --user enable --now flk-backup-APP.timer
 
+A timer's PATH is not your shell's: it usually has no `~/.local/bin`. A
+`[flk.backup]` hook (`pre`, `post`, `verify`, `changed`) that calls `flk`
+or another tool of yours then fails there and works by hand; a `changed`
+hook that fails this way backs up every time. Give the unit the PATH,
+under `[Service]`:
+
+    Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+or have the hook call flk by its full path. To see what a run printed:
+`journalctl --user -u flk-backup-APP.service`.
+
 **Quiet days.** A backup every night of a world nobody touched pushes
 older, different backups out of `keep`. Have the job run
 `flk -a APP volumes backup --if-changed` instead: it makes no backup when
