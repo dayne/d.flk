@@ -442,10 +442,17 @@ module Flk
     RSYNC_SSH = "ssh -o BatchMode=yes -o ConnectTimeout=20"
 
     # Backup file names at dest/app/vol: { name => bytes }.
-    def copies_at(dest, app, vol)
+    #
+    # A remote listing that fails: rsync says "No such file or directory"
+    # for a volume never copied there, but how that arrives is the far
+    # side's wording (behind a restricted key, rrsync turns it into a
+    # protocol error). So with first: true (the caller knows of no copy
+    # there) any failed listing counts as "nothing there yet"; a host that
+    # can't be reached then fails at the push, which says so.
+    def copies_at(dest, app, vol, first: false)
       if remote?(dest)
         out, st = Open3.capture2e("rsync", "--list-only", "-e", RSYNC_SSH, "#{dest}/#{app}/#{vol}/")
-        return {} if !st.success? && out.include?("No such file or directory")
+        return {} if !st.success? && (first || out.include?("No such file or directory"))
         raise Error, "listing #{dest}/#{app}/#{vol}: #{out.lines.last(3).join.strip}" unless st.success?
         out.lines.filter_map do |l|
           f = l.split.last
@@ -465,7 +472,7 @@ module Flk
       t0 = Time.now
       entry = { "to" => dest, "at" => nil, "ok" => false }
       begin
-        have = copies_at(dest, app, vol)
+        have = copies_at(dest, app, vol, first: !copied_to?(File.dirname(b["path"]), dest))
         if have[b["file"]] == File.size(b["path"])
           entry["already"] = true
         elsif remote?(dest)
@@ -519,6 +526,14 @@ module Flk
         FileUtils.rm_f(names.map { File.join(dest, app, vol, _1) })
       end
       old
+    end
+
+    # Does any backup in dir have a good copy at dest on record?
+    def copied_to?(dir, dest)
+      Dir.children(dir).grep(NAME_RE).any? do |f|
+        copies = (JSON.parse(File.read(File.join(dir, f).sub(/\.ext4\z/, ".json"))) rescue {})["copies"]
+        Array(copies).any? { _1["to"] == dest && _1["ok"] && !_1["pruned_at"] }
+      end
     end
 
     # Marks the copies to dest of the backups in dir that aren't there any

@@ -26,6 +26,17 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Fixed:
+
+- The first copy of a volume to a remote `backup_copy_to` (HOST:DIR) no
+  longer depends on how the far side words a missing directory. Behind a
+  restricted ssh key (`rrsync`) that arrives as a protocol error, which
+  flk only understood because the text still held "No such file or
+  directory". Now, when no backup of the volume has a copy there on
+  record, a listing that fails means "nothing there yet" and the copy
+  goes on (a host that can't be reached fails at the copy, as before).
+  With copies on record, a failed listing is still an error.
+
 ## 0.13.0 (2026-12-21)
 
 Added:
