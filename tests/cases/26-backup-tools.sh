@@ -174,6 +174,26 @@ test_failed_copy_is_reported_and_recorded() {
   host_conf
 }
 
+# nexus's agent, 2026-12-21: backups with no copy anywhere else were
+# nobody's news. Doctor says so, and which volumes share their backups'
+# filesystem.
+test_doctor_warns_without_a_copy_elsewhere() {
+  host_conf
+  local row; row=$(flk doctor --json | ruby -rjson -e 'puts JSON.generate(JSON.parse($stdin.read)["checks"].find { _1["id"] == "backup_copies" })')
+  assert_eq warn "$(json_get status <<<"$row")" "status without backup_copy_to"
+  assert_contains "$(json_get label <<<"$row")" "backup_copy_to isn't set"
+  assert_contains "$(json_get hint <<<"$row")" "flk config set backup_copy_to="
+  if [[ $(stat -c %d "$BK") == $(stat -c %d "$(vol_path data)") ]]; then
+    assert_contains "$(json_get label <<<"$row")" "on their volume's own filesystem: " "same filesystem named"
+    assert_contains "$(json_get label <<<"$row")" "$APP/data"
+  fi
+  local off="$OFF-warn"; mkdir -p "$off" # its own: later tests count what is at $OFF
+  host_conf "backup_copy_to = \"$off\""
+  flk volumes copy data >/dev/null || fail "copy failed"
+  assert_eq pass "$(flk doctor --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["checks"].find { _1["id"] == "backup_copies" }["status"]')" "with a copy"
+  host_conf; rm -rf "$off"
+}
+
 # ---------- space ----------
 
 # spaceengineers #6: what a backup does while its machine waits. A

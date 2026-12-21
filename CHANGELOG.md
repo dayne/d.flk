@@ -32,6 +32,11 @@ so the commit named in each heading is what identifies them.
   `window_secs` in `backup.succeeded`: how long the machine was
   stopped, paused or (live) being copied. `seconds` and `secs` stay
   the whole backup.
+- `flk doctor` warns when there are backups and `backup_copy_to`
+  isn't set: every backup is then on this machine only. It names the
+  volumes whose backups share the volume's own filesystem. A host
+  that watches its checks (`flk check --host`) gets one
+  `host.problem` for it.
 
 ### Changed
 
