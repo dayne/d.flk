@@ -26,7 +26,23 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+### Added
+
+- `window_seconds` in a backup's row (`flk volumes backups --json`) and
+  `window_secs` in `backup.succeeded`: how long the machine was
+  stopped, paused or (live) being copied. `seconds` and `secs` stay
+  the whole backup.
+
 ### Changed
+
+- A backup of a volume on XFS or btrfs to a backup dir on another
+  filesystem stops or pauses the machine only for a reflink beside
+  the volume (`VOLUME.ext4.backup-snap`, no time whatever the size);
+  the copy to the backup dir is made from that once the machine runs
+  again, then it is deleted. Before, the machine waited for the whole
+  copy. A live backup is taken the same way, so it is the volume at
+  one moment. Nothing changes where the volume's filesystem has no
+  reflinks (ext4), or where the backup dir shares it.
 
 - A backup takes what the volume's filesystem holds, not every block
   the volume ever wrote: the check of the copy (`e2fsck`) now frees

@@ -164,7 +164,8 @@ module Flk
       Backup.write_meta(dst, { "app" => a.name, "volume_id" => v["id"], "volume" => v["name"], "size_gb" => v["size_gb"],
                                "source" => src, "machine" => m&.id, "release" => m&.release, "mode" => mode,
                                "check" => state, "journal_replayed" => replayed,
-                               "created_at" => Util.now, "seconds" => took.round(1) }.merge(extra))
+                               "created_at" => Util.now, "seconds" => took.round(1),
+                               "window_seconds" => window.round(1) }.merge(extra))
       what = { "stop" => "machine down", "pause" => "machine paused", "live" => "copied live" }[mode]
       puts "  #{Util.green('✔')} #{File.basename(dst)} in #{took.round(1)}s" \
            "#{" (#{what} #{window.round(1)}s)" if what}, fsck: #{state}#{' (journal replayed)' if replayed}"
@@ -196,7 +197,8 @@ module Flk
       Events.emit("backup.succeeded", app: a.name, machine: m&.id, release: m&.release,
                                       detail: "#{v['name']}: #{File.basename(dst)}, mode #{mode}, fsck #{state}, #{took.round(1)}s",
                                       fields: { "volume" => v["name"], "file" => File.basename(dst), "mode" => mode, "fsck" => state,
-                                                "verify" => verified, "secs" => took.round(1), "bytes" => Backup.used_bytes(dst),
+                                                "verify" => verified, "secs" => took.round(1), "window_secs" => window.round(1),
+                                                "bytes" => Backup.used_bytes(dst),
                                                 "reason" => extra["reason"] || "backup" })
       dst
     end
@@ -204,11 +206,17 @@ module Flk
     # The copy itself; returns how long the machine was down, paused or
     # (live) being copied. Post hooks run even when something failed, so a
     # save-off is always undone.
+    #
+    # Where the volume's filesystem has reflinks and the backup dir is on
+    # another one, that window is only a reflink beside the volume
+    # (Backup.grab); the copy to the backup dir follows when the machine
+    # runs again and the post hooks are done.
     def backup_copy(m, src, dst, mode, plan, hook_dir, fast: false)
       unless m
         Backup.copy(src, dst, idle: !fast)
         return 0
       end
+      aside = nil
       begin
         backup_hooks(m, plan["pre"], "pre", hook_dir)
         sleep plan["settle"] if mode != "stop" && plan["settle"].positive?
@@ -218,7 +226,7 @@ module Flk
           File.write(m.path("backup"), Process.pid.to_s)
           begin
             Events.because("backup") { VM.stop(m, keep_desired: true, sync_ports: false) }
-            Backup.copy(src, dst, idle: false) # the machine is down: be quick
+            aside = Backup.grab(src, dst) # the machine is down: be quick
           ensure
             FileUtils.rm_f(m.path("backup"))
             window = Time.now - t
@@ -228,14 +236,14 @@ module Flk
           VM.pause(m)
           Events.machine("machine.paused", m, "pause-mode backup")
           begin
-            Backup.copy(src, dst, idle: false) # the machine is frozen: be quick
+            aside = Backup.grab(src, dst) # the machine is frozen: be quick
           ensure
             VM.resume(m)
             Events.machine("machine.resumed", m, "after the backup")
             window = Time.now - t
           end
         else
-          Backup.copy(src, dst)
+          aside = Backup.grab(src, dst, idle: true)
           window = Time.now - t
         end
       ensure
@@ -244,6 +252,11 @@ module Flk
         rescue Error => e
           warn Util.red("  ✘ post hook: #{e.message}")
         end
+        FileUtils.rm_f(Backup.aside_path(src)) unless aside # nothing will copy from it
+      end
+      if aside
+        puts "  the volume as it was is beside it (a reflink); copying that to the backup dir"
+        Backup.finish(aside, dst, idle: !fast)
       end
       window
     end

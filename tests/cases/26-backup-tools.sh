@@ -176,6 +176,32 @@ test_failed_copy_is_reported_and_recorded() {
 
 # ---------- space ----------
 
+# spaceengineers #6: what a backup does while its machine waits. A
+# reflink into the backup dir when it can; else one beside the volume,
+# copied to the backup dir afterwards; else the whole copy at once.
+test_grab_takes_the_shortest_way() {
+  local d="$WORK/grab-$RUN_ID"; mkdir -p "$d/vol" "$d/bk"
+  head -c 3M /dev/urandom >"$d/vol/v.ext4"
+  local got; got=$(cd "$d" && FLK_CP="$TESTS/lib/fake-reflink-cp" ruby -I"$FLK_SRC/lib" -rflk -e '
+    B = Flk::Backup
+    same = ->(a, b) { File.exist?(b) && FileUtils.identical?(a, b) }
+    out = []
+    File.write("vol/v.ext4.backup-snap", "left by a backup that was cut off")
+    out << B.grab("vol/v.ext4", "vol/same-dir.ext4").inspect << same.call("vol/v.ext4", "vol/same-dir.ext4")
+    out << File.exist?("vol/v.ext4.backup-snap")
+    aside = B.grab("vol/v.ext4", "bk/a.ext4")
+    out << aside << File.exist?("bk/a.ext4") << same.call("vol/v.ext4", aside)
+    File.write("vol/v.ext4", "the machine runs again and writes")   # the copy is of the volume as it was
+    B.finish(aside, "bk/a.ext4")
+    out << File.size("bk/a.ext4") << File.exist?(aside) << Dir["bk/*.partial"].size
+    ENV["FLK_FAKE_REFLINK"] = "none"
+    out << B.grab("vol/v.ext4", "bk/b.ext4").inspect << same.call("vol/v.ext4", "bk/b.ext4") << File.exist?("vol/v.ext4.backup-snap")
+    puts out.join(" ")
+  ') || fail "grab failed: $got"
+  rm -rf "$d"
+  assert_eq "nil true false vol/v.ext4.backup-snap false true $((3 * 1024 * 1024)) false 0 nil true false" "$got"
+}
+
 # spaceengineers #6: a volume's image keeps every block ever written
 # (deleted files too); the backup's check frees them in the copy, so a
 # backup takes what the filesystem holds. --no-check leaves the copy as

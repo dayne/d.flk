@@ -396,8 +396,9 @@ left out when it has no value; new keys may be added.
 - `backup.succeeded`: `volume`, `file`, `mode` (`stop`, `live`, `pause`,
   or `offline`: no machine was running), `fsck` (`clean`, `repaired`,
   `errors`, `unchecked`), `verify` (the verify hook's result, when there
-  is one), `secs`, `bytes` (what the backup takes on disk), `reason`
-  (`backup`, or `before_deploy`).
+  is one), `secs`, `window_secs` (how long the machine was stopped,
+  paused or being copied; `secs` is the whole backup), `bytes` (what the
+  backup takes on disk), `reason` (`backup`, or `before_deploy`).
 - `backup.failed`: `volume`, `step` (`space`, `hook`, `copy`, `verify`).
 - `backup.skipped`: `volume`, `file` (the backup that is still current),
   `why`.

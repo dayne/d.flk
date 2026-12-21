@@ -161,6 +161,18 @@ module Flk
       { pruned: pruned, steady: need * keep.most, available: free + list(root, app, vol).sum { _1["bytes_used"] } }
     end
 
+    # cp, or what stands in for it (FLK_CP: the tests' hosts have no
+    # filesystem with reflinks).
+    def cp = ENV["FLK_CP"].to_s.empty? ? "cp" : ENV["FLK_CP"]
+
+    # A reflink of src at dst: no I/O, and no time whatever src's size.
+    # Only within one XFS or btrfs filesystem; false when it can't be.
+    def reflink(src, dst)
+      return true if system(cp, "--reflink=always", src, dst, out: File::NULL, err: File::NULL)
+      FileUtils.rm_f(dst)
+      false
+    end
+
     # Copy to a .partial file, renamed into place only when complete, so a
     # crash never leaves a half backup. A reflink when the filesystem can
     # (XFS, btrfs: instant, no I/O). Else a sparse copy that keeps out of the
@@ -171,8 +183,7 @@ module Flk
     def copy(src, dst, idle: true)
       part = "#{dst}.partial"
       FileUtils.rm_f(part)
-      unless system("cp", "--reflink=always", src, part, out: File::NULL, err: File::NULL)
-        FileUtils.rm_f(part)
+      unless reflink(src, part)
         pid = fork do
           system("ionice", "-c3", "-p", Process.pid.to_s, out: File::NULL, err: File::NULL) if idle
           stream_copy(src, part)
@@ -187,6 +198,38 @@ module Flk
       File.rename(part, dst)
     ensure
       FileUtils.rm_f(part) if part && File.exist?(part)
+    end
+
+    # The volume as it is right now, taken while its machine is stopped
+    # or paused for the backup (or runs, in live mode): that window
+    # should be as short as it can be.
+    #
+    # A reflink into the backup dir when that shares the volume's
+    # filesystem: dst is done, nil. Else a reflink beside the volume when
+    # its own filesystem can (btrfs or XFS, the backups on another disk):
+    # the window ends here, and the image returned is copied to dst by
+    # finish once the machine runs again. Else the whole copy now, as
+    # ever: nil.
+    def grab(src, dst, idle: false)
+      aside = aside_path(src)
+      FileUtils.rm_f(aside) # a backup that was cut off
+      part = "#{dst}.partial"
+      if reflink(src, part)
+        File.rename(part, dst)
+        return nil
+      end
+      return aside if reflink(src, aside)
+      copy(src, dst, idle: idle)
+      nil
+    end
+
+    def aside_path(src) = "#{src}.backup-snap"
+
+    # The copy grab left for later; nobody waits for it.
+    def finish(aside, dst, idle: true)
+      copy(aside, dst, idle: idle)
+    ensure
+      FileUtils.rm_f(aside)
     end
 
     # Puts a backup's data back into dst in place (dst's machine stopped):
