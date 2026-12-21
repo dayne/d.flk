@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.12.1 (2026-12-21)
+
 Fixed:
 
 - `flk volumes backup --if-changed` with several volumes decides for each
