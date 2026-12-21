@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.14.0 (2026-12-21)
+
 Disk space you can see and free (asked by nexus's agent, lazyflk and
 spaceengineers #9).
 
