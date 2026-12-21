@@ -120,6 +120,20 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [ ] **Asked by lazyflk, 2026-12-21 (its sprint 10: what came back
+  after a reboot; lazyflk `TODO.md`).** Additive; lazyflk shows less
+  until it exists.
+  1. Something that marks a boot of the host apart from a restart of
+     flk's units. Today both give the machines' events `reason: "host"`
+     and there is no event of the host's own, so lazyflk can only say
+     "brought up by flk's services: a boot of the host, or a restart of
+     flk's units". Either would do: an event (`host.started`, app
+     null, with `boot: true/false` or the host's boot time), or
+     `host.booted_at` in `context --all --json`.
+  2. Seen in the events of mud's reboot of 2026-12-11: minecraft-flk's
+     `machine.stopped` at the shutdown has `reason: "stop"` where the
+     four other apps' have `"host"`; all five `machine.started` after
+     it have `"host"`. Meant, or a stop that lost its reason?
 - [ ] **Asked by lazyflk, 2026-12-21 (its sprint 7: a host Backups tab
   and a Disk screen that says what can be freed; lazyflk `TODO.md`).**
   All additive; none blocks lazyflk, which shows less until they exist.
