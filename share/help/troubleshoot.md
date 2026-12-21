@@ -42,6 +42,11 @@ problems show up there with the fix. Then find the symptom below.
   hooks that make it save and stop writing, or use `mode = "pause"` or the
   default `stop`; if a `stop` backup shows it too, check the volume
   (machine stopped): `e2fsck -f FILE`. Older backups are kept.
+- A scheduled `backup --if-changed` never skips, or a hook works by hand
+  and fails on the schedule: the timer's PATH lacks what the hook calls
+  (often `flk` in `~/.local/bin`). `journalctl --user -u
+  flk-backup-APP.service` shows it; set PATH in the unit (`flk help
+  operate`).
 - `vN failed its health checks`: the machine went back to its previous
   release and is running. `flk releases` shows which check failed;
   `flk logs -i ID --no-tail` shows why. To debug the new release in

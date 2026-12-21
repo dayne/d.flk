@@ -331,6 +331,10 @@ To ask whether this flk has a setting, look for its `key` (such as
   skip marks the backup as still current (`checked_at` in `volumes
   backups --json`), which is what the host's backup-age checks count
   from. Backups by hand and before a deploy never ask.
+  Hooks get the PATH of whatever started flk. Under a systemd timer or
+  cron that usually leaves out `~/.local/bin`, so a hook that calls `flk`
+  works by hand and fails on the schedule: set PATH in the unit or call
+  flk by its full path (`flk help operate`, the timer).
   `before_deploy = true`: deploys and rollbacks back up each machine's
   volumes while it's stopped for the update (a full copy unless the backup
   dir is on XFS/btrfs with the volumes: it adds to the downtime). If the new
