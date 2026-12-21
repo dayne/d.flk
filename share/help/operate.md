@@ -28,6 +28,8 @@ leaves it there to debug. fly's `[[services.tcp_checks]]`,
 config (default: the one before; or, when `--no-rollback` left machines on
 a failed release, the last good one), as a new release with the same checks.
 The last two images are kept; `[flk] keep_releases = N` keeps more.
+Older ones go at the end of a deploy, from flk's state dir and from
+podman's store, with the app's untagged build images.
 Deploys and rollbacks boot the machines they update, stopped ones too.
 
 **Health while running.** `started` only means the VM is alive. To know

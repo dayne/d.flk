@@ -274,7 +274,8 @@ To ask whether this flk has a setting, look for its `key` (such as
   Machine JSON (`status`, `context`, `machine list --json`) carries each
   machine's names as `internal_names` (`[]` when the key is off).
 - `[flk] keep_releases`: release images kept for `flk releases rollback`
-  (default 2).
+  (default 2). A deploy removes the older ones, and the untagged images
+  earlier `flk build`s of this app left in podman's store.
 - `[flk] bind` (flk only): forward this app's host ports only on these host
   addresses (`"10.47.11.3"` or a list) instead of on every host address;
   `"all"` overrides a host-wide `bind`. Apps can then share a port on

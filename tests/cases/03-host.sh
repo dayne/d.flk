@@ -166,7 +166,14 @@ test_stats_disk_images_json() {
   flk disk --json | ruby -rjson -e 'd = JSON.parse($stdin.read)
     abort "no state_dir bytes" unless d["state_dir"]["bytes"].is_a?(Integer)
     %w[images rootfs volumes logs snapshots external_volumes].each { |k| abort "no totals.#{k}" unless d["totals"][k]["apparent"] }
-    abort "no app #{ARGV[0]}" unless d["apps"].any? { _1["app"] == ARGV[0] }' "$APP" || fail "disk --json"
+    abort "no app #{ARGV[0]}" unless (a = d["apps"].find { _1["app"] == ARGV[0] })
+    abort "no restore_leftovers" unless a["restore_leftovers"]["count"] == 0
+    abort "no engine_store" unless d.key?("engine_store")
+    f = d["filesystems"]["state_dir"]
+    abort "no filesystems.state_dir" unless f["fstype"] && f["free_bytes"].is_a?(Integer) && f.key?("reflink") && f.key?("device")
+    abort "no filesystems keys" unless %w[backup_dir backup_copy_to].all? { d["filesystems"].key?(_1) }' "$APP" || fail "disk --json"
+  flk doctor --json | ruby -rjson -e 'c = JSON.parse($stdin.read)["checks"].find { _1["id"] == "image_store" }
+    abort "no image_store check" unless c.nil? || %w[pass warn].include?(c["status"])' || fail "doctor's image_store"
   flk images --json | ruby -rjson -e 'abort "not an array" unless JSON.parse($stdin.read).is_a?(Array)' || fail "images --json"
 }
 

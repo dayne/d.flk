@@ -556,6 +556,8 @@ module Flk
   #                                       # no backup that recent (unset: not checked)
   #   disk_warn_percent = 90              # doctor warns when the disk under flk's
   #                                       # state or volumes is this full
+  #   image_store_warn_gb = 10            # doctor warns when flk images prune
+  #                                       # would free this much of podman's store
   #   name = "mud"                        # this host's name among flk hosts
   #                                       # (default: the hostname); an app whose
   #                                       # [flk] host says it runs here
@@ -570,15 +572,15 @@ module Flk
     PATH = ENV["FLK_HOST_CONFIG"] || HOST_FILE
     KEEP_TIERS = %w[backup_keep_daily backup_keep_weekly backup_copy_keep_daily backup_copy_keep_weekly].freeze
     KEYS = (%w[backup_dir backup_keep address bind backup_copy_to backup_copy_keep backup_copy_warn_days
-               backup_warn_days disk_warn_percent name peers] + KEEP_TIERS).freeze
-    NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650 }.merge(KEEP_TIERS.to_h { [_1, 0..3650] }).freeze
+               backup_warn_days disk_warn_percent image_store_warn_gb name peers] + KEEP_TIERS).freeze
+    NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650, "image_store_warn_gb" => 1..100_000 }.merge(KEEP_TIERS.to_h { [_1, 0..3650] }).freeze
     # What each setting holds: string, number (a whole one), list (one
     # string, or several: KEY=A,B) or table. `flk config set` writes all
     # but tables, which are edited in the file. Tools build their settings
     # forms from this (flk help --all --json, host_keys).
     TYPES = { "backup_dir" => "string", "backup_keep" => "number", "address" => "string", "bind" => "list",
               "backup_copy_to" => "string", "backup_copy_keep" => "number", "backup_copy_warn_days" => "number",
-              "backup_warn_days" => "number", "disk_warn_percent" => "number", "name" => "string", "peers" => "table" }.merge(KEEP_TIERS.to_h { [_1, "number"] }).freeze
+              "backup_warn_days" => "number", "disk_warn_percent" => "number", "image_store_warn_gb" => "number", "name" => "string", "peers" => "table" }.merge(KEEP_TIERS.to_h { [_1, "number"] }).freeze
     SETTABLE = KEYS.reject { TYPES[_1] == "table" }.freeze
     TABLES = (KEYS - SETTABLE).freeze
 

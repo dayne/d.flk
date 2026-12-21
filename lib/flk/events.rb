@@ -35,6 +35,7 @@ module Flk
       "backup.skipped" => "backup --if-changed found nothing new and made no backup (detail: since which one, and why)",
       "backup.copied" => "a backup was copied to backup_copy_to",
       "backup.copy_failed" => "copying a backup elsewhere failed",
+      "volume.restore_leftovers_deleted" => "the images earlier restores kept aside were deleted (restore --discard-previous)",
       "volume.restored" => "a volume's data was replaced from a backup",
       "volume.seeded" => "an empty volume was filled from the image ([[mounts]] seed)",
       "port.forwarded" => "a host port now forwards to a machine",

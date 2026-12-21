@@ -204,14 +204,17 @@ module Flk
       { name: "disk", group: "Host", opts: [JSON_OPT], json: true,
         summary: "Disk space flk uses, per app: release images, machine disks, volumes, logs; and backups",
         notes: ["Sizes are allocated bytes (sparse files count only what they use); --json also gives apparent sizes.",
-                "External volumes (--path / import) are counted apart: they're on other disks."] },
+                "External volumes (--path / import) are counted apart: they're on other disks.",
+                "Also: the container engine's image store and what flk images prune would free of it (--json: engine_store), " \
+                "the images flk volumes restore kept aside (restore_leftovers, per app), and where the state dir, the backup dir " \
+                "and backup_copy_to live (filesystems: device, fstype, free_bytes, reflink)."] },
       { name: "images", group: "Host", default_sub: "list", summary: "flk's container images, and pruning them",
         subs: [
           { name: "list", aliases: %w[ls], opts: [JSON_OPT], json: true,
             summary: "flk's container images (flk.local/APP:vN): size, whether a machine runs that release, orphans",
             notes: ["Read-only. Images of destroyed apps (orphan) go with flk images prune (or flk apps prune); " \
                     "deploys keep the last two per app. flk.local/APP:build is the last flk build (trial in --json)."] },
-          { name: "prune", opts: [["--dry-run", "Only say what would go"]],
+          { name: "prune", opts: [["--dry-run", "Only say what would go, and about how much that frees"], JSON_OPT], json: true,
             summary: "Free podman's (or docker's) store of what flk doesn't keep",
             notes: ["Removes the image tags a deploy would prune (past [flk] keep_releases, except releases a machine is on), " \
                     "the images of destroyed apps, flk build's images (APP:build; and its logs, for apps that aren't registered), and dangling images (no tag, no child). Base images and build caches stay, " \
@@ -229,7 +232,9 @@ module Flk
             notes: ["Without a terminal (agents, scripts) --yes is required; otherwise it asks.",
                     "Its volume backups stay in backup_dir unless --with-backups: launch an app of the same name " \
                     "and flk volumes restore VOLUME --as NEW brings one back. Copies elsewhere (backup_copy_to) are never deleted."] },
-          { name: "prune", opts: [["--backups", "Also delete backups (in backup_dir, or --to) of apps that no longer exist"], BACKUP_TO_OPT],
+          { name: "prune", opts: [["--backups", "Also delete backups (in backup_dir, or --to) of apps that no longer exist"], BACKUP_TO_OPT,
+                                  ["--dry-run", "Only say what would go, with sizes"],
+                                  ["--only APP", Array, "Only what these destroyed apps left (several: --only A,B)"]],
             summary: "Remove container images (and with --backups, backups) left behind by apps that no longer exist" }
         ] },
       { name: "config", group: "Apps", default_sub: "show", summary: "Inspect or set flk config",
@@ -489,7 +494,9 @@ module Flk
       { name: "volumes", aliases: %w[volume vol], group: "Config & data", default_sub: "list",
         summary: "Persistent disks (sparse ext4), one machine each",
         subs: [
-          { name: "list", aliases: %w[ls], opts: [JSON_OPT], json: true, summary: "Volumes and what they're attached to" },
+          { name: "list", aliases: %w[ls], opts: [JSON_OPT], json: true, summary: "Volumes and what they're attached to",
+            notes: ["A volume with images kept from before a restore says so (--json: restore_leftovers, with path, bytes and at); " \
+                    "flk volumes restore NAME --discard-previous deletes them."] },
           { name: "create", args: "NAME",
             opts: [["-s", "--size GB", Integer, "Size in GB (default 1)"],
                    ["--path FILE", "Create the image at FILE (e.g. on a bigger disk) instead of flk's state dir; flk never deletes it"],
@@ -545,10 +552,12 @@ module Flk
                    ["--as NEW", "Restore into a new volume NEW instead (no stop, the volume is untouched); " \
                                 "names are lowercase letters, digits and underscores (e.g. world_restored)"],
                    ["--path FILE", "With --as: create the new volume's image at FILE (flk never deletes it)"],
-                   ["--from-app APP", "Take the backup from APP's volume NAME, as a new volume of this app (named NAME, or --as NEW)"]],
+                   ["--from-app APP", "Take the backup from APP's volume NAME, as a new volume of this app (named NAME, or --as NEW)"],
+                   ["--discard-previous", "Restore nothing: delete the images earlier restores of this volume kept aside (FILE.before-restore-TIME)"]],
             summary: "Replace a volume's data with a backup (default: the latest); its machine must be stopped",
             notes: ["BACKUP is a file name from flk volumes backups, or part of it (e.g. its date). " \
-                    "The current image is kept beside it as FILE.before-restore-TIME, not deleted.",
+                    "The current image is kept beside it as FILE.before-restore-TIME, not deleted: flk volumes list shows " \
+                    "what is kept, and flk volumes restore NAME --discard-previous deletes it (and restores nothing).",
                     "--as NEW copies the backup into a new, unattached volume while everything keeps running: " \
                     "to test a restore or look inside (flk files ls NEW:/). " \
                     "NAME may be a volume that's gone (its backups remain). " \

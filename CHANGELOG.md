@@ -26,6 +26,45 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Disk space you can see and free (asked by nexus's agent, lazyflk and
+spaceengineers #9).
+
+Added:
+
+- `flk disk` shows the container engine's image store and what
+  `flk images prune` would free of it. `--json`: `engine_store`
+  (`engine`, `path`, `bytes`, `images`, `freeable_bytes`,
+  `freeable_images`, `estimate`, `prune`, `at`).
+- `flk disk --json`: `filesystems`, for `state_dir`, `backup_dir` and
+  `backup_copy_to`: `path`, `device`, `fstype`, `free_bytes`, `reflink`
+  (a remote copy destination: `path` and `remote`).
+- `flk doctor`: check `image_store`, a warning once `flk images prune`
+  would free 10GB. Host setting `image_store_warn_gb` changes that. It
+  works from figures up to an hour old (`flk disk` refreshes them), so
+  doctor stays quick.
+- `flk images prune --dry-run` says about how much would be freed, and
+  `--json` (with or without `--dry-run`) gives `tags`, `images` (`id`,
+  `bytes`, `names`, `dangling`), `build_dirs`, `bytes`, `estimate`
+  (`layers`: shared layers not counted; `sizes`: whole image sizes, an
+  upper bound) and `dry_run`.
+- The images `flk volumes restore` keeps aside can be seen and deleted:
+  `flk volumes list` names them (`--json`: `restore_leftovers` on the
+  volume, with `path`, `bytes`, `at`), `flk disk --json` counts them per
+  app (`restore_leftovers`), and `flk volumes restore NAME
+  --discard-previous` deletes them (it restores nothing). Event
+  `volume.restore_leftovers_deleted`.
+- `flk apps prune --dry-run` (what would go, with sizes) and `--only
+  APP[,APP]` (only what those destroyed apps left).
+
+Changed:
+
+- `flk build` and `flk deploy` remove their app's old build images from
+  the engine's store. Each `flk build` moves the tag `APP:build` to its
+  new image and used to leave the one before untagged there, until
+  someone ran `flk images prune` (63GB on one host). Only untagged
+  images carrying the app's `flk.app` label go; other apps' images, base
+  images and build caches stay. A removal that fails only warns.
+
 ## 0.13.1 (2026-12-21)
 
 Fixed:

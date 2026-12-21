@@ -59,6 +59,23 @@ test_trial_builds_are_listed_and_pruned() {
   assert_contains "$(flk images prune --dry-run)" "flk.local/$APP:build"
 }
 
+# nexus's agent, 2026-12-21: each flk build left the image of the build
+# before it untagged in podman's store (63GB there). A build removes its
+# own app's; so does a deploy.
+test_a_build_removes_the_image_of_the_one_before() {
+  local eng out; eng=$(command -v podman || command -v docker)
+  left() { "$eng" images -q --filter dangling=true --filter "label=flk.app=$APP" | wc -l; }
+  built >/dev/null || fail "flk build failed"
+  echo "ENV FLKT_ROUND=1" >>"$APP_DIR/Dockerfile"
+  out=$(flk build 2>&1) || fail "flk build failed: $out"
+  assert_contains "$out" "removed 1 old build image of $APP"
+  assert_eq 0 "$(left)" "no untagged image of the app is left"
+  echo "ENV FLKT_ROUND=2" >>"$APP_DIR/Dockerfile"
+  out=$(flk build --json 2>/dev/null) || fail "flk build --json failed"
+  assert_eq true "$(json_get ok <<<"$out")" "stdout is still only the JSON"
+  assert_eq 0 "$(left)" "nor after a --json build"
+}
+
 test_build_failure_says_why() {
   local d="$WORK/bad-$RUN_ID"; mkdir -p "$d"
   printf 'app = "%s-bad"\n' "$APP" >"$d/flk.toml"

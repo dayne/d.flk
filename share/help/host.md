@@ -71,7 +71,16 @@ backup (for the copy only).
   volumes, logs, snapshots of suspended machines, backups.
 - A deploy needs about twice the image's size free next to flk's release
   images (not in /tmp).
-- `flk images prune` frees podman's store of what flk doesn't keep.
+- `flk disk` also shows podman's image store and how much of it
+  `flk images prune` would free, and where the state dir, the backup dir
+  and `backup_copy_to` live (`--json`: `filesystems`, with free space and
+  whether files can be cloned there). `flk doctor` warns once 10GB can be
+  freed (`image_store_warn_gb` in host.toml).
+- `flk build` and `flk deploy` remove their own app's old build images
+  from the store (each `flk build` used to leave the one before it there,
+  untagged).
+- `flk images prune` frees podman's store of what flk doesn't keep;
+  `--dry-run` says what would go and about how much that frees.
   Don't use `podman image prune -a`: it removes flk's kept images (no
   rollback until the next deploy) and every base image (the next build
   downloads them again). To prune the rest of the store:

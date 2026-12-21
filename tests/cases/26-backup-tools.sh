@@ -63,6 +63,33 @@ test_restore_as_a_new_volume() {
   flk volumes destroy copy >/dev/null
 }
 
+# spaceengineers #9: what a restore keeps aside can be seen and deleted
+# from flk (volumes list, flk disk, restore --discard-previous).
+test_restore_leftovers_are_listed_and_deleted() {
+  local out
+  flk volumes create left --size 1 >/dev/null
+  flk volumes backup left >/dev/null || fail "backup failed"
+  assert_eq null "$(flk volumes list --json | ruby -rjson -e 'puts JSON.generate(JSON.parse($stdin.read).find { _1["name"] == "left" }["restore_leftovers"])')" "none yet"
+  out=$(flk volumes restore left) || fail "restore failed: $out"
+  assert_contains "$out" "flk volumes restore left --discard-previous"
+  sleep 1; flk volumes restore left >/dev/null || fail "second restore failed"
+  out=$(flk volumes list --json | ruby -rjson -e 'l = JSON.parse($stdin.read).find { _1["name"] == "left" }["restore_leftovers"]
+    puts "#{l.size} #{l.all? { File.exist?(_1["path"]) && _1["bytes"].is_a?(Integer) && _1["at"] }}"')
+  assert_eq "2 true" "$out" "two images kept, with size and time"
+  assert_contains "$(flk volumes list)" "left: 2 images kept from before a restore"
+  assert_eq 2 "$(flk disk --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["apps"].find { _1["app"] == ARGV[0] }["restore_leftovers"]["count"]' "$APP")" "flk disk counts them"
+  assert_contains "$(flk disk)" "Kept from before a restore"
+  out=$(flk volumes restore left latest --discard-previous 2>&1) && fail "--discard-previous took a backup too"
+  assert_contains "$out" "restores nothing"
+  out=$(flk volumes restore left --discard-previous) || fail "--discard-previous failed: $out"
+  assert_contains "$out" "Deleted "
+  [[ -z $(ls "$(vol_path left)".before-restore-* 2>/dev/null) ]] || fail "leftovers still there"
+  [[ -f $(vol_path left) ]] || fail "the volume itself is gone"
+  assert_contains "$(flk volumes restore left --discard-previous)" "no image kept from before a restore"
+  assert_eq "left 2" "$(ev_field volume.restore_leftovers_deleted volume) $(ev_field volume.restore_leftovers_deleted count)"
+  flk volumes destroy left >/dev/null; rm -rf "$BK/$APP/left"
+}
+
 test_restore_as_from_a_destroyed_volume() {
   flk volumes create gone --size 1 >/dev/null
   flk volumes backup gone >/dev/null || fail "backup of gone failed"
@@ -333,7 +360,15 @@ test_destroyed_apps_keep_backups_until_pruned() {
   assert_contains "$out" "$APP"
   assert_contains "$out" "flk apps prune --backups"
   [[ -d $BK/$APP ]] || fail "prune without --backups deleted backups"
-  out=$("$FLK_BIN" apps prune --backups)
+  # a dry run, and only the named app's: nothing goes
+  out=$("$FLK_BIN" apps prune --backups --dry-run)
+  assert_contains "$out" "Would delete backups of destroyed app $APP ("
+  [[ -d $BK/$APP ]] || fail "the dry run deleted backups"
+  out=$("$FLK_BIN" apps prune --backups --only "flkt-someone-else-$RUN_ID")
+  [[ $out != *"$APP"* && -d $BK/$APP ]] || fail "--only another app touched this one's backups: $out"
+  out=$("$FLK_BIN" apps prune --backups --only "$keep_app" 2>&1) && fail "--only took an app that exists"
+  assert_contains "$out" "still exists"
+  out=$("$FLK_BIN" apps prune --backups --only "$APP")
   assert_contains "$out" "Deleted backups of destroyed app $APP"
   [[ ! -e $BK/$APP ]] || fail "still there: $BK/$APP"
   [[ -f $BK/flkt-not-backups/x/notes.txt ]] || fail "deleted a dir that isn't flk's backups"
