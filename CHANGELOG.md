@@ -26,6 +26,11 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.12.0 (2026-12-21)
+
+Backups: as big as what the volume holds, and on XFS or btrfs the
+machine waits only for a reflink.
+
 ### Added
 
 - `window_seconds` in a backup's row (`flk volumes backups --json`) and
@@ -48,14 +53,12 @@ so the commit named in each heading is what identifies them.
   copy. A live backup is taken the same way, so it is the volume at
   one moment. Nothing changes where the volume's filesystem has no
   reflinks (ext4), or where the backup dir shares it.
-
 - A backup takes what the volume's filesystem holds, not every block
   the volume ever wrote: the check of the copy (`e2fsck`) now frees
   the blocks of deleted files in it. A server that rewrites its save
   filled its volume's image within days, and each backup was that
   size. `--no-check` leaves the copy as the image is. The volume
-  itself is not changed (and not smaller): a pause- or stop-mode copy
-  takes as long as before.
+  itself is not changed, and not smaller.
 
 ## 0.11.1 (2026-12-12)
 
