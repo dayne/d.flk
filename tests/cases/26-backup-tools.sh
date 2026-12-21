@@ -92,7 +92,13 @@ fake_ssh() {
 #!/bin/bash
 while [[ $1 == -* ]]; do [[ $1 == -o ]] && shift; shift; done
 [[ $1 == nohost ]] && { echo "ssh: connect to host nohost: No route to host" >&2; exit 255; }
-shift
+host=$1; shift
+# "oddhost": a far side that reports a missing directory in words of its
+# own, as rrsync does behind a restricted key (a protocol error, exit 12)
+if [[ $host == oddhost && $* == *"--sender"* && ! -d ${!#} ]]; then
+  echo "rrsync error: cannot open the directory" >&2
+  exit 12
+fi
 exec sh -c "$*"
 SH
   chmod +x "$WORK/fakebin-$RUN_ID/ssh"
@@ -159,6 +165,26 @@ test_copies_over_ssh() {
   [[ -n $(copy_field 1 "fakehost:$remote" pruned_at) ]] || fail "the copy pruned at the remote is still recorded"
   [[ -z $(ls -A "$remote/$APP/data" | grep -v "^$(backups_json | json_get 0.file | sed 's/\.ext4$//')") ]] ||
     fail "leftovers at the remote: $(ls -A "$remote/$APP/data")"
+}
+
+# The first copy of a volume to a remote: the directory isn't there yet,
+# and how the far side says so is its own wording (relay #13, rrsync).
+# With no copy there on record, a failed listing means "nothing yet".
+# With one on record it is an error: the copies should be there.
+test_first_copy_needs_no_wording() {
+  fake_ssh
+  local remote="$WORK/odd-26-$RUN_ID" out
+  host_conf "backup_copy_to = \"oddhost:$remote\""
+  sleep 1; flk volumes backup data --no-copy >/dev/null || fail "backup failed"
+  out=$(PATH="$WORK/fakebin-$RUN_ID:$PATH" flk volumes copy data 2>&1) || fail "the first copy failed: $out"
+  assert_eq 1 "$(offsite_files "$remote")" "the first copy arrived"
+  assert_eq true "$(copy_field 0 "oddhost:$remote" ok)" "and is recorded"
+  # the copies are on record and their directory is gone: that is an error
+  mv "$remote/$APP/data" "$remote/$APP/data.away"
+  sleep 1; flk volumes backup data --no-copy >/dev/null || fail "backup failed"
+  out=$(PATH="$WORK/fakebin-$RUN_ID:$PATH" flk volumes copy data 2>&1) && fail "copied though the copies on record can't be listed: $out"
+  assert_contains "$out" "listing oddhost:$remote/$APP/data"
+  rm -rf "$remote"; host_conf; sleep 1 # the next test backs up at once
 }
 
 test_failed_copy_is_reported_and_recorded() {
