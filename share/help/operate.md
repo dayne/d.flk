@@ -255,6 +255,13 @@ volumes and `backup_dir` on one XFS (or btrfs) filesystem they're reflinks:
 instant, and taking space only as the volume changes, which also makes
 `pause` mode and `before_deploy` cheap.
 
+A volume's image only grows: deleting files in the machine frees nothing
+on the host. With `discard = true` in the volume's `[[mounts]]` (then
+`flk deploy`), `flk volumes trim` has the running machine give the blocks
+of deleted files back, and every backup of the running machine does it
+first. `du -h` on the image (its path: `flk volumes list --json`) shows
+what it takes; `flk help --all`, Config, has the details.
+
 On a schedule, with a systemd user timer (no root;
 `loginctl enable-linger $USER` once so it runs while you're logged out):
 

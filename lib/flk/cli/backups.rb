@@ -171,14 +171,15 @@ module Flk
       puts "==> #{a.name}/#{v['name']}: #{Backup.gb(Backup.used_bytes(src))} used, " \
            "#{m ? "machine #{m.id} running, mode #{mode}" : 'no machine running'} -> #{dst}"
       t0 = Time.now
-      window = backup_copy(m, src, dst, mode, plan, hook_dir, fast: fast)
+      trimmed = {}
+      window = backup_copy(m, src, dst, mode, plan, hook_dir, fast: fast, trim: -> { trimmed.merge!(backup_trim(a, v)) })
       took = Time.now - t0
       state, replayed = check ? Backup.check(dst) : ["unchecked", false]
       Backup.write_meta(dst, { "app" => a.name, "volume_id" => v["id"], "volume" => v["name"], "size_gb" => v["size_gb"],
                                "source" => src, "machine" => m&.id, "release" => m&.release, "mode" => mode,
                                "check" => state, "journal_replayed" => replayed,
                                "created_at" => Util.now, "seconds" => took.round(1),
-                               "window_seconds" => window.round(1) }.merge(extra))
+                               "window_seconds" => window.round(1) }.merge(trimmed).merge(extra))
       what = { "stop" => "machine down", "pause" => "machine paused", "live" => "copied live" }[mode]
       puts "  #{Util.green('✔')} #{File.basename(dst)} in #{took.round(1)}s" \
            "#{" (#{what} #{window.round(1)}s)" if what}, fsck: #{state}#{' (journal replayed)' if replayed}"
@@ -211,9 +212,25 @@ module Flk
                                       detail: "#{v['name']}: #{File.basename(dst)}, mode #{mode}, fsck #{state}, #{took.round(1)}s",
                                       fields: { "volume" => v["name"], "file" => File.basename(dst), "mode" => mode, "fsck" => state,
                                                 "verify" => verified, "secs" => took.round(1), "window_secs" => window.round(1),
+                                                **trimmed,
                                                 "bytes" => Backup.used_bytes(dst),
                                                 "reason" => extra["reason"] || "backup" })
       dst
+    end
+
+    # A volume mounted with discard is trimmed in its running machine just
+    # before it is copied, so its image (and what is copied) holds only
+    # what the volume holds. { "trimmed_bytes" => what the image gave back }
+    # or {} (no discard, or the trim failed: that only warns).
+    def backup_trim(a, v)
+      m = volume_user(a, v) or return {}
+      return {} unless Array(m.config["mounts"]).any? { _1["volume"] == v["id"] && _1["discard"] }
+      r = trim_volume(a, v)
+      puts "  trim: #{Backup.gb(r['freed_bytes'])} given back to the host in #{r['seconds']}s"
+      { "trimmed_bytes" => r["freed_bytes"] }
+    rescue Error => e
+      puts Util.yellow("  ⚠ no trim before the copy: #{e.message}")
+      {}
     end
 
     # The copy itself; returns how long the machine was down, paused or
@@ -224,7 +241,7 @@ module Flk
     # another one, that window is only a reflink beside the volume
     # (Backup.grab); the copy to the backup dir follows when the machine
     # runs again and the post hooks are done.
-    def backup_copy(m, src, dst, mode, plan, hook_dir, fast: false)
+    def backup_copy(m, src, dst, mode, plan, hook_dir, fast: false, trim: nil)
       unless m
         Backup.copy(src, dst, idle: !fast)
         return 0
@@ -233,6 +250,7 @@ module Flk
       begin
         backup_hooks(m, plan["pre"], "pre", hook_dir)
         sleep plan["settle"] if mode != "stop" && plan["settle"].positive?
+        trim&.call
         t = Time.now
         case mode
         when "stop"

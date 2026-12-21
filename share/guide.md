@@ -160,6 +160,14 @@ To ask whether this flk has a setting, look for its `key` (such as
   hard links (they become separate files) and device files. If the files
   don't fit, the machine boots with the volume still empty and a warning
   that says so; the next start tries again.
+  `discard = true` (flk only; Firecracker 1.17 or newer): the volume's
+  drive takes discards, so the machine can give the blocks of deleted
+  files back to the volume's image on the host. Without it an image only
+  grows, to every block the app ever wrote. Nothing is given back by
+  itself: `flk volumes trim` asks the running machine to (what `fstrim`
+  does), and `flk volumes backup` does the same just before it copies
+  such a volume of a running machine. The trim is done by flk's agent in
+  the machine, so it needs a release deployed since flk 0.13.
 - `[http_service] internal_port`, or the first `[[services]] internal_port`:
   the port flk waits for after boot and prints as the app URL. `[http_service]`
   is reachable on the machine IP; to also serve it on a host port (and the
@@ -404,7 +412,9 @@ left out when it has no value; new keys may be added.
   `errors`, `unchecked`), `verify` (the verify hook's result, when there
   is one), `secs`, `window_secs` (how long the machine was stopped,
   paused or being copied; `secs` is the whole backup), `bytes` (what the
-  backup takes on disk), `reason` (`backup`, or `before_deploy`).
+  backup takes on disk), `trimmed_bytes` (what a trim before the copy
+  gave back to the host; only for a volume with `discard`), `reason`
+  (`backup`, or `before_deploy`).
 - `backup.failed`: `volume`, `step` (`space`, `hook`, `copy`, `verify`).
 - `backup.skipped`: `volume`, `file` (the backup that is still current),
   `why`.

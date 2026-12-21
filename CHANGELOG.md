@@ -26,6 +26,28 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `[[mounts]] discard = true` (flk only): the volume's drive takes
+  discards, so a volume's image on the host can shrink again to what the
+  volume holds. Off by default. Needs Firecracker 1.17 or newer; a
+  machine with the key isn't started on an older one, with a message that
+  says so. (spaceengineers #6, part 2)
+- `flk volumes trim [ID|NAME...] [--json]`: has the running machine give
+  the blocks of deleted files back to the host, for volumes mounted with
+  `discard`. `--json`: `volume`, `machine`, `trimmed_bytes`,
+  `freed_bytes`, `bytes_used`, `seconds`.
+- `flk volumes backup` trims such a volume of a running machine just
+  before it copies it. The backup's row (`flk volumes backups --json`)
+  and the `backup.succeeded` event get `trimmed_bytes`. A trim that fails
+  only warns; the backup goes on.
+
+On the host:
+
+- Nothing to run. The trim is done by flk's agent in the machine, which
+  a machine gets at its next `flk deploy`: add `discard = true` and
+  deploy once.
+
 ## 0.12.1 (2026-12-21)
 
 Fixed:

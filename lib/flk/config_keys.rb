@@ -67,6 +67,8 @@ module Flk
       ["mounts", "destination", "string", nil, "Where the volume mounts in the machine."],
       ["mounts", "seed", "boolean", false,
        "Fill the volume, while it's empty, with what the image has at destination (as Docker does for a new named volume).", :flk],
+      ["mounts", "discard", "boolean", false,
+       "Let the machine give blocks of deleted files back to the volume's image on the host (flk volumes trim, and before each backup).", :flk],
 
       ["services", "internal_port", "integer", nil, "The port the app listens on in the machine."],
       ["services", "protocol", "string", "tcp", "tcp or udp."],

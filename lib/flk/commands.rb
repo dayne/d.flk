@@ -576,7 +576,14 @@ module Flk
                     "Moving into flk's state dir makes it an ordinary volume again. On another disk, the boot service must " \
                     "start after that disk is mounted (flk prints what to do if not)."] },
           { name: "extend", args: "ID|NAME", opts: [["-s", "--size GB", Integer, "New size in GB (required; grow only)"]],
-            summary: "Grow a volume and its filesystem; its machine must be stopped" }
+            summary: "Grow a volume and its filesystem; its machine must be stopped" },
+          { name: "trim", args: "[ID|NAME...]", opts: [JSON_OPT], json: true,
+            summary: "Give the blocks of deleted files back to the host (default: every volume that can); its machine must be running",
+            notes: ["For a volume mounted with [[mounts]] discard = true (flk only; Firecracker 1.17 or newer): the machine's " \
+                    "filesystem discards its free blocks (what fstrim does) and the volume's image on the host shrinks to what " \
+                    "the volume holds. Without it an image only grows, to every block the app ever wrote.",
+                    "flk volumes backup does this itself just before it copies such a volume of a running machine. " \
+                    "The machine needs a release deployed since flk 0.13 (its agent does the trim)."] }
         ] }
     ].freeze
 
