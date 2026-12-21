@@ -12,7 +12,7 @@ there). This index keeps them in view. At the start of a flk session, read
 every `~/*/BUGS.flk.md` "Open" section and update this list. When one is
 fixed, set its `Status: fixed in <commit>: ...` line in the app's file (the
 workflow in its header), and the app's owner confirms. Last checked
-2026-12-11.
+2026-12-21.
 
 | Report | Title | Where it's planned |
 |---|---|---|
@@ -45,9 +45,12 @@ workflow in its header), and the app's owner confirms. Last checked
 | enshrouded #4 | `volumes backups` still lists copies that were pruned there | fixed in 56721dc (history.md) |
 | enshrouded #3 | No current health for a long-running machine; its boot scrolls out of `flk logs` | Health while running: on main since a4654bc (`interval`, `flk check`, `checks` in status, `flk-check.timer`); enshrouded to adopt and confirm; `flk logs --boot` on main since 2f5f00f; `[flk] log_max_mb` on main since 53483cd; all in 0.6.0 |
 | minecraft #12 | `flk stop-all` loses its reason on all but the first machines | fixed in 4d72782, on main and in 0.11.1 (2026-12-12): the reason is kept per thread; tests in 07-events and 30-scale; minecraft to confirm. Its question, a reason of its own for a restart of flk's units (`flk-restart`?), is open: flk can tell (`systemctl is-system-running` says `stopping` at a shutdown; only `flk-tmux.service`'s `ExecStartPost` resumes after a restart), but it is a new reason for gamebus and a change to the units (setup-host.sh on both hosts) |
-| spaceengineers #4 | A directory sent before it was in `.flkignore` stays on the peer (20G on nexus), with no flk way to remove it | open, not planned yet |
-| spaceengineers #5 | `flk files cp` from the desk reads SRC on the peer | open, not planned yet |
-| spaceengineers #6 | A backup's size follows every block the volume ever wrote, not what it holds (no discard, so no `fstrim`) | open, not planned yet; nexus's deploy already warns the backups won't fit |
+| spaceengineers #6 | A backup's size follows every block the volume ever wrote, not what it holds (no discard, so no `fstrim`) | open, not planned yet; spaceengineers' first priority (2026-12-21). Worked around there with a 5GB volume: every backup is 4.6GB for 2.1GB of data, pause-mode freezes are 10-14s (27s dropped every player on 2026-12-12), and nexus's backup dir is tight at the keep counts |
+| spaceengineers #5 | `flk files cp` from the desk reads SRC on the peer | open, not planned yet; second priority: no way to put a desk file into a stopped machine's volume on a peer (cost a whole-volume restore on 2026-12-21) |
+| spaceengineers #8 | `flk logs -f` stays on a destroyed machine's console; the app's new machine is never followed | open, not planned yet; third. Cause confirmed (`cmd_logs` lists the files once, then `tail -F`); gamebus's follower is the one it hurts, at the next machine replacement |
+| spaceengineers #7 | `flk exec -- CMD -h ...` from the desk: "app not found" | open, not planned yet; fourth, worked around with `sh -c`; cause not found yet |
+| spaceengineers #4 | A directory sent before it was in `.flkignore` stays on the peer, with no flk way to remove it | open, not planned yet; last (cleared by hand 2026-12-12; no flk command lists the peer's `src/APP`) |
+| spaceengineers (asked 2026-12-21, not reports yet) | `volumes restore` in place leaves `VOLUME.ext4.before-restore-TIME`, and no flk command lists or deletes it (one 5GB file on nexus); seen once, not reproduced: `status` and `volumes list` disagreeing on attachments after a rollback | not planned yet: `flk disk` / `volumes list` could show the files, with a command or `restore --discard-previous` to remove them |
 | minecraft #8 | Huge pages: fixed in 553b1a3; move to Resolved once a pool is tested | Machines |
 | enshrouded #5 | Dedicate a host address to one machine (all its traffic in, its traffic out as that address) | Not needed now (enshrouded, 2026-11-15: the relay was the player's own firewall); a low-priority idea, notes in `docs/dedicated-address-notes.md` (LAN addresses) |
 
