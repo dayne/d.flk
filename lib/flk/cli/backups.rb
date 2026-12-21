@@ -451,7 +451,27 @@ module Flk
       restore_as(a, v, b, o, from: src)
     end
 
+    # restore --discard-previous: deletes the images earlier restores of
+    # this volume kept aside. Restores nothing.
+    def discard_previous(args, o)
+      raise Error, "--discard-previous takes the volume alone: it deletes what earlier restores kept aside and restores nothing" \
+        unless args.size == 1 && !o[:as] && !o[:from_app] && !o[:path] && !o[:to]
+      a = app
+      v = a.volume!(args[0])
+      left = restore_leftovers(v)
+      return puts("#{v['name']} has no image kept from before a restore") if left.empty?
+      left.each do |l|
+        FileUtils.rm_f(l["path"])
+        puts "Deleted #{l['path']} (#{Backup.gb(l['bytes'])}#{", kept since #{Util.ago(l['at'])}" if l['at']})"
+      end
+      Events.emit("volume.restore_leftovers_deleted", app: a.name, machine: v["attached_machine"],
+                                                      detail: "#{v['name']}: #{left.size} image#{'s' if left.size > 1} from before a restore",
+                                                      fields: { "volume" => v["name"], "count" => left.size, "bytes" => left.sum { _1["bytes"] } })
+      next_step("flk disk")
+    end
+
     def volumes_restore(args, o)
+      return discard_previous(args, o) if o[:discard_previous]
       raise Error, "restore takes a volume and optionally a backup" unless (1..2).cover?(args.size)
       raise Error, "--path goes with --as" if o[:path] && !o[:as] && !o[:from_app]
       a = app
@@ -474,7 +494,8 @@ module Flk
         set_volume_size(a, v, dst)
         Events.emit("volume.restored", app: a.name, machine: v["attached_machine"], detail: "#{v['name']} from #{b['file']}")
       end
-      puts "Restored #{v['name']}. The previous image is kept at #{aside}; delete it when you're happy."
+      puts "Restored #{v['name']}. The previous image is kept at #{aside}; when you're happy, delete it with: " \
+           "flk volumes restore #{v['name']} --discard-previous"
       next_step(v["attached_machine"] ? "flk machine start #{v['attached_machine']}" : "flk deploy")
     end
   end

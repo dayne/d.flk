@@ -187,12 +187,28 @@ module Flk
         copy_deploy_backups(a, version, pre) if recorded
       end
       Image.prune(a, keep: cfg.keep_releases)
+      prune_build_leftovers(a.name)
 
       puts Util.green("\n✔ Deployed #{a.name} v#{version}")
       if (port = mconfig["internal_port"])
         a.machines.each { |m| puts "   #{m.name}  http://#{m.ip}:#{port}" }
       end
       next_step("flk status", "flk logs", "flk context")
+    end
+
+    # The app's untagged images nothing uses go at the end of its deploy
+    # and of its flk build. They come from flk build: each one moves the
+    # tag APP:build to its new image and left the one before untagged in
+    # the engine's store (63GB on nexus before anyone looked); a deploy
+    # stopped by before_roll moves that tag too. Other apps' images, base
+    # images and build caches stay. Never stops a deploy or a build.
+    def prune_build_leftovers(name)
+      n, bytes = Image.prune_app_dangling!(name)
+      return unless n.positive?
+      puts "    removed #{n} old build image#{'s' if n > 1} of #{name} from #{File.basename(Image.engine)}'s store" \
+           "#{" (about #{Backup.gb(bytes)})" if bytes&.positive?}"
+    rescue StandardError => e
+      warn Util.yellow("    ⚠ old build images not removed: #{e.message} (flk images prune)")
     end
 
     def cmd_build(_args, o)
@@ -205,12 +221,14 @@ module Flk
       stdout = $stdout
       $stdout = $stderr if o[:json] # the build's progress; stdout is the JSON
       rep = begin
-        Image.trial_build(cfg, image_override: o[:image]) do |b|
+        r = Image.trial_build(cfg, image_override: o[:image]) do |b|
           r = ImageReport.report(b["rootfs"], cfg, b)
           a = App.new(cfg.app)
           r["warnings"] += ImageReport.volume_warnings(r, a.volumes) if a.exists?
           r
         end
+        prune_build_leftovers(cfg.app) # the image the build before this one made
+        r
       rescue Error => e
         raise unless o[:json]
         $stdout = stdout

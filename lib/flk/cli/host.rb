@@ -139,6 +139,9 @@ module Flk
                                     a.machines.select(&:running?).filter_map { _1.h["snapshot_held"] }
                                      .reduce(zero) { add_du(_1, _2) }),
               "external_volumes" => du(external) }
+        # images flk volumes restore kept aside (flk volumes restore NAME --discard-previous)
+        left = a.volumes.flat_map { restore_leftovers(_1) }
+        h["restore_leftovers"] = du(left.map { _1["path"] }).merge("count" => left.size)
         h["total"] = DISK_KINDS[0..4].map { h[_1] }.reduce(zero) { add_du(_1, _2) } # in the state dir
         h
       end
@@ -158,14 +161,30 @@ module Flk
       rescue Error
         nil
       end
+      store = engine_store
+      copy_to = Host.settings["backup_copy_to"]
       doc = { "state_dir" => { "path" => ROOT }.merge(du_tree(ROOT)), "apps" => apps,
-              "totals" => totals, "backups" => backups }
+              "totals" => totals, "backups" => backups, "engine_store" => store,
+              "filesystems" => { "state_dir" => fs_facts(ROOT), "backup_dir" => fs_facts(backups && backups["dir"]),
+                                 "backup_copy_to" => if copy_to.nil? then nil
+                                                     elsif Backup.remote?(copy_to) then { "path" => copy_to, "remote" => true }
+                                                     else fs_facts(File.expand_path(copy_to))
+                                                     end } }
       return puts(JSON.pretty_generate(doc)) if o[:json]
       gb = ->(h) { Backup.gb(h["bytes"]) }
       Util.table(%w[APP IMAGES ROOTFS VOLUMES LOGS SNAPSHOTS TOTAL EXTERNAL_VOLUMES],
                  apps.map { |a| [a["app"], *%w[images rootfs volumes logs snapshots total external_volumes].map { gb[a[_1]] }] })
       puts "\nState dir #{ROOT}: #{gb[doc['state_dir']]}"
       puts "Backups in #{backups['dir']}: #{gb[backups]}" if backups
+      left = apps.select { _1["restore_leftovers"]["count"].positive? }
+      if left.any?
+        puts "Kept from before a restore: #{gb[left.map { _1['restore_leftovers'] }.reduce(zero) { add_du(_1, _2) }]} " \
+             "(#{left.map { _1['app'] }.join(', ')}); delete with: flk -a APP volumes restore NAME --discard-previous"
+      end
+      if store && store["bytes"]
+        puts "Container images in #{store['engine']}'s store (#{store['path']}): #{Backup.gb(store['bytes'])}" \
+             "#{", of which flk images prune would free about #{Backup.gb(store['freeable_bytes'])}" if store['freeable_bytes'].to_i.positive?}"
+      end
       puts "Container images: flk images"
     end
 
@@ -199,31 +218,116 @@ module Flk
     # Frees the engine's store of what flk doesn't keep (../mud
     # BUGS.flk.md #5: a general `podman image prune -a` took flk's kept
     # images and every base image, so each next deploy rebuilt from scratch).
-    def images_prune(_args, o)
+    # What flk images prune removes now: { "tags" (image names), "images"
+    # ([{ id, bytes, names, dangling }]: the images that go with them, and
+    # the untagged ones nothing uses), "build_dirs", "bytes", "estimate"
+    # (Image.freeable) }.
+    def images_prune_plan
       gone = App.all.flat_map do |a|
         Image.prunable_tags(a, config_for(a.name)&.keep_releases || 2).map { "#{Image.repo(a.name)}:#{_1}" }
       end
-      orphans = Image.orphan_repos
-      gone += orphans.flat_map { |n| Image.tags(n).map { "#{Image.repo(n)}:#{_1}" } }
+      gone += Image.orphan_repos.flat_map { |n| Image.tags(n).map { "#{Image.repo(n)}:#{_1}" } }
       gone += Image.trial_tags
       trials = Dir.glob(File.join(ROOT, "build", "*")).reject { App.new(File.basename(_1)).exists? }
-      dangling = Image.dangling_ids
+      dangling = Image.dangling_ids.map(&Image::SHORT_ID)
+      names = Image.names_by_id
+      untagged = names.select { |_id, ns| (ns - gone).empty? }.keys - dangling # every name it has goes
+      free = Image.freeable(dangling + untagged)
+      images = (untagged + dangling).map do |id|
+        { "id" => id, "bytes" => free["images"][id], "names" => dangling.include?(id) ? [] : names[id], "dangling" => dangling.include?(id) }
+      end
+      { "tags" => gone, "images" => images, "build_dirs" => trials, "bytes" => free["bytes"], "estimate" => free["estimate"] }
+    end
+
+    # Frees the engine's store of what flk doesn't keep (../mud
+    # BUGS.flk.md #5: a general `podman image prune -a` took flk's kept
+    # images and every base image, so each next deploy rebuilt from scratch).
+    def images_prune(_args, o)
+      plan = images_prune_plan
+      gone, trials = plan["tags"], plan["build_dirs"]
+      dangling = plan["images"].select { _1["dangling"] }
+      about = plan["bytes"] ? "about #{Backup.gb(plan['bytes'])}#{' at most (shared layers counted)' if plan['estimate'] == 'sizes'}" : nil
       if o[:dry_run]
+        return puts(JSON.pretty_generate(plan.merge("dry_run" => true))) if o[:json]
         puts gone.empty? ? "No flk image tags to remove" : "Would remove #{gone.size} image tag#{'s' unless gone.size == 1}:"
         gone.each { puts "  #{_1}" }
         puts "Would remove #{dangling.size} dangling image#{'s' unless dangling.size == 1} (no tag, nothing uses them)"
         trials.each { puts "Would remove #{_1} (flk build's log; no such app)" }
+        puts "Would free #{about} in #{File.basename(Image.engine)}'s store" if about
         return
       end
+      out = o[:json] ? $stderr : $stdout
       gone.each { system(Image.engine, "rmi", _1, out: File::NULL, err: File::NULL) }
-      puts "Removed #{gone.size} image tag#{'s' unless gone.size == 1}#{": #{gone.join(', ')}" if gone.any?}"
+      out.puts "Removed #{gone.size} image tag#{'s' unless gone.size == 1}#{": #{gone.join(', ')}" if gone.any?}"
       trials.each { FileUtils.rm_rf(_1) }
-      puts "Removed #{trials.size} flk build dir#{'s' unless trials.size == 1} of apps that don't exist" if trials.any?
+      out.puts "Removed #{trials.size} flk build dir#{'s' unless trials.size == 1} of apps that don't exist" if trials.any?
       # untagging can leave images dangling: count again
-      dangling = Image.dangling_ids
-      Image.prune_dangling! if dangling.any?
-      puts "Removed #{dangling.size} dangling image#{'s' unless dangling.size == 1}"
+      left = Image.dangling_ids
+      Image.prune_dangling! if left.any?
+      out.puts "Removed #{left.size} dangling image#{'s' unless left.size == 1}"
+      out.puts "Freed #{about} in #{File.basename(Image.engine)}'s store" if about && plan["bytes"].positive?
+      FileUtils.rm_f(ENGINE_STORE_CACHE) # what doctor remembers of the store is out of date
+      return puts(JSON.pretty_generate(plan.merge("dry_run" => false))) if o[:json]
       next_step("flk images", "flk disk")
+    end
+
+    ENGINE_STORE_CACHE = File.join(ROOT, "engine-store.json")
+
+    # The engine's store for flk disk and doctor: Image.store, and what
+    # flk images prune would free of it. nil without an engine.
+    #
+    # Working it out asks the engine about every image (seconds on a host
+    # with many), so doctor and context, which run all the time, take the
+    # last answer when it is younger than max_age seconds ("at" says how
+    # old); flk disk always asks, and anything that prunes drops it.
+    def engine_store(max_age: nil)
+      if max_age && (c = JSON.parse(File.read(ENGINE_STORE_CACHE)) rescue nil) &&
+         (t = Backup.time_of(c["at"])) && Time.now - t < max_age && c["engine"] == File.basename(Image.engine)
+        return c
+      end
+      st = Image.store or return nil
+      plan = images_prune_plan
+      st = st.merge("freeable_bytes" => plan["bytes"], "freeable_images" => plan["images"].size, "estimate" => plan["estimate"],
+                    "prune" => "flk images prune", "at" => Util.now)
+      Util.write_json(ENGINE_STORE_CACHE, st) rescue nil
+      st
+    rescue Error, SystemCallError
+      nil
+    end
+
+    # Where a directory lives: { path, device, fstype, free_bytes, reflink
+    # (can a file be cloned there; nil when it couldn't be told) }. nil for a path that isn't there.
+    def fs_facts(path)
+      return nil unless path && File.directory?(path)
+      dev, type = Util.run!("findmnt", "-no", "SOURCE,FSTYPE", "-T", path).split
+      { "path" => path, "device" => dev, "fstype" => type, "free_bytes" => Backup.free_bytes(path), "reflink" => reflink_there?(path, type) }
+    rescue Error, SystemCallError
+      { "path" => path, "device" => nil, "fstype" => nil, "free_bytes" => nil, "reflink" => nil }
+    end
+
+    # Read from the filesystem's own facts, nothing written: btrfs always
+    # can; XFS when it was made with reflink=1; the rest can't.
+    def reflink_there?(dir, type)
+      case type
+      when "btrfs" then true
+      when "xfs"
+        out, st = Open3.capture2e(Util.which("xfs_info") || "/usr/sbin/xfs_info", dir)
+        st.success? ? out.include?("reflink=1") : nil
+      else false
+      end
+    rescue SystemCallError
+      nil
+    end
+
+    # The images flk volumes restore kept aside for a volume
+    # (FILE.before-restore-TIME), newest first: [{ path, bytes, at }].
+    def restore_leftovers(v)
+      Dir.glob("#{v['path']}.before-restore-*").filter_map do |f|
+        t = f[/\.before-restore-(\d{8}T\d{6}Z)\z/, 1] or next
+        { "path" => f, "bytes" => Backup.used_bytes(f), "at" => (Time.strptime(t, "%Y%m%dT%H%M%SZ").utc.iso8601 rescue nil) }
+      end.sort_by { _1["path"] }.reverse
+    rescue SystemCallError
+      []
     end
   end
 end

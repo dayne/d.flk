@@ -232,6 +232,7 @@ module Flk
       memory_check(record)
       disk_space_check(record)
       backup_check(record)
+      image_store_check(record)
       services_check(record)
       address_check(record)
       huge_pages_check(record)
@@ -501,6 +502,24 @@ module Flk
       record["host_config", e.message, "warn", "fix #{Host::PATH}"]
     rescue SystemCallError
       nil # no df: nothing to say
+    end
+
+    # The engine's store grows with what flk no longer keeps (old releases'
+    # images, destroyed apps', flk build's): say so once flk images prune
+    # would free image_store_warn_gb (10) of it.
+    def image_store_check(record)
+      st = engine_store(max_age: 3600) or return # an hour old is new enough for a warning
+      bytes = st["freeable_bytes"] or return
+      limit = (Host.settings["image_store_warn_gb"] || 10).to_f
+      if bytes >= limit * 1024**3
+        record["image_store", "#{st['engine']}'s image store holds about #{Backup.gb(bytes)} flk no longer keeps " \
+                              "(#{st['freeable_images']} images; the store is #{Backup.gb(st['bytes'].to_i)})", "warn",
+               "flk images prune --dry-run, then flk images prune (base images and build caches stay)"]
+      else
+        record["image_store", "#{st['engine']}'s image store: #{Backup.gb(st['bytes'].to_i)}, nothing much to prune", "pass", nil]
+      end
+    rescue Error, SystemCallError
+      nil
     end
 
     # With backup_warn_days: has every volume that is being backed up got

@@ -248,19 +248,32 @@ module Flk
       end
     end
 
+    # --only APP[,APP]: only these destroyed apps. --dry-run: say
+    # what would go, with sizes, and remove nothing.
     def apps_prune(_args, o)
-      names = Image.orphan_repos
-      if names.any?
+      only = Array(o[:only])
+      only.each do |n|
+        raise Error, "#{n} still exists: flk apps prune only removes what destroyed apps left (flk apps destroy #{n})" if App.new(n).exists?
+      end
+      pick = ->(list, name = :itself.to_proc) { only.empty? ? list : list.select { only.include?(name[_1]) } }
+      names = pick[Image.orphan_repos]
+      if names.any? && o[:dry_run]
+        puts "Would remove the image tags of #{names.size} destroyed app#{'s' unless names.size == 1}: #{names.join(', ')}"
+      elsif names.any?
         n = names.sum { Image.untag(_1) }
         puts "Removed #{n} image tag#{'s' unless n == 1} of #{names.size} destroyed app#{'s' unless names.size == 1}: #{names.join(', ')}"
       end
       root = o[:backups] || o[:to] ? Backup.root!(o[:to]) : (Backup.root!(nil) rescue nil)
-      gone = root ? gone_backup_dirs(root) : []
+      gone = root ? pick[gone_backup_dirs(root), ->(d) { File.basename(d) }] : []
       if gone.any? && o[:backups]
         gone.each do |d|
           size = Backup.gb(du_tree(d)["bytes"])
-          delete_backups!(d)
-          puts "Deleted backups of destroyed app #{File.basename(d)} (#{size}): #{d}"
+          if o[:dry_run]
+            puts "Would delete backups of destroyed app #{File.basename(d)} (#{size}): #{d}"
+          else
+            delete_backups!(d)
+            puts "Deleted backups of destroyed app #{File.basename(d)} (#{size}): #{d}"
+          end
         end
       elsif gone.any?
         puts "#{gone.size} destroyed app#{'s' if gone.size > 1} still #{gone.size > 1 ? 'have' : 'has'} backups in #{root}: " \

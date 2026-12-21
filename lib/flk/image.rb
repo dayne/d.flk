@@ -321,6 +321,86 @@ module Flk
 
     def prune_dangling! = Util.run!(engine, "image", "prune", "-f")
 
+    # Untagged images nothing uses that flk built for this app (its
+    # flk.app label): what flk build leaves each time it moves the tag
+    # APP:build to a new image.
+    def app_dangling_ids(app_name)
+      out, st = Open3.capture2e(engine, "images", "-q", "--filter", "dangling=true", "--filter", "label=flk.app=#{app_name}")
+      st.success? ? out.split.uniq : []
+    rescue Error, SystemCallError
+      []
+    end
+
+    # Removes them; returns [how many went, the bytes that freed (nil when
+    # it can't be told)]. One that something still uses (a build that is
+    # running) stays: rmi refuses it.
+    def prune_app_dangling!(app_name)
+      ids = app_dangling_ids(app_name)
+      return [0, 0] if ids.empty?
+      bytes = freeable(ids)["bytes"]
+      gone = ids.count { system(engine, "rmi", _1, out: File::NULL, err: File::NULL) }
+      [gone, gone == ids.size ? bytes : nil]
+    end
+
+    SHORT_ID = ->(id) { id.to_s.delete_prefix("sha256:")[0, 12] }
+
+    # podman's record of its layers: { diff digest => bytes on disk }. {}
+    # with docker, or when the file isn't where podman keeps it.
+    def layer_sizes
+      return {} unless podman?
+      root = Util.run!(engine, "info", "--format", "{{.Store.GraphRoot}}").strip
+      JSON.parse(File.read(File.join(root, "overlay-layers", "layers.json")))
+          .each_with_object({}) { |l, h| h[l["diff-digest"]] = l["diff-size"].to_i if l["diff-digest"] }
+    rescue Error, SystemCallError, JSON::ParserError
+      {}
+    end
+
+    # What removing the images `ids` would free: { "bytes", "images" =>
+    # { id => bytes }, "estimate" }. With podman's layer record
+    # ("layers"): the layers no remaining image has, so what images share
+    # isn't counted. Without it ("sizes"): the images' whole sizes, an
+    # upper bound.
+    def freeable(ids)
+      gone = ids.map(&SHORT_ID).uniq
+      return { "bytes" => 0, "images" => {}, "estimate" => "layers" } if gone.empty?
+      out, st = Open3.capture2e(engine, "images", "-a", "-q")
+      all = (st.success? ? out.split.map(&SHORT_ID) : []) | gone
+      info = all.each_slice(100).flat_map { JSON.parse(Util.run!(engine, "image", "inspect", *_1)) }
+                .to_h { [SHORT_ID[_1["Id"]], _1] }
+      layers = ->(id) { Array(info.dig(id, "RootFS", "Layers")) }
+      sizes = layer_sizes
+      if sizes.empty? || gone.any? { |id| layers[id].any? { !sizes.key?(_1) } }
+        per = gone.to_h { [_1, info.dig(_1, "Size").to_i] }
+        return { "bytes" => per.values.sum, "images" => per, "estimate" => "sizes" }
+      end
+      kept = (all - gone).flat_map { layers[_1] }.uniq
+      per = gone.to_h { |id| [id, (layers[id].uniq - kept).sum { sizes[_1] }] }
+      { "bytes" => (gone.flat_map { layers[_1] }.uniq - kept).sum { sizes[_1] }, "images" => per, "estimate" => "layers" }
+    rescue Error, SystemCallError, JSON::ParserError
+      { "bytes" => nil, "images" => {}, "estimate" => nil }
+    end
+
+    # Every name ("repo:tag") each image has: { id => [names] }.
+    def names_by_id
+      out, st = Open3.capture2e(engine, "images", "--format", "{{.ID}} {{.Repository}}:{{.Tag}}")
+      return {} unless st.success?
+      out.lines.map(&:split).select { _1.size == 2 }.each_with_object(Hash.new { |h, k| h[k] = [] }) { |(id, n), h| h[SHORT_ID[id]] |= [n] }
+    rescue Error, SystemCallError
+      {}
+    end
+
+    # The engine's store: { "engine", "path", "bytes", "images" } or nil
+    # (no engine; docker: no sizes without its daemon's own report).
+    def store
+      eng = engine
+      return { "engine" => File.basename(eng), "path" => nil, "bytes" => nil, "images" => nil } unless podman?(eng)
+      df = JSON.parse(Util.run!(eng, "system", "df", "--format", "json")).find { _1["Type"] == "Images" } || {}
+      { "engine" => "podman", "path" => Util.run!(eng, "info", "--format", "{{.Store.GraphRoot}}").strip,
+        "bytes" => df["RawSize"], "images" => df["Total"] }
+    rescue Error, SystemCallError, JSON::ParserError
+      nil
+    end
+
     def prune(app, keep: 2)
       keep_v = keep_versions(app, keep)
       Dir.glob(File.join(app.dir, "images", "v*.ext4")).each do |f|

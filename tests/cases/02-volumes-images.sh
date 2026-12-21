@@ -258,6 +258,8 @@ case "\$*" in
   "images --format {{.Tag}} $gone") printf 'v1\nv2\n' ;;
   "images --format {{.Repository}}") echo "$gone" ;;
   "images -q --filter dangling=true") echo abc123 ;;
+  "images -q --filter dangling=true --filter label=flk.app=flkt-old") printf 'd1\nd2\n' ;;
+  "image inspect"*) echo '[{"Id":"sha256:abc123","Size":5368709120,"RootFS":{"Layers":["sha256:l1"]}}]' ;;
 esac
 exit 0
 SH
@@ -267,11 +269,21 @@ SH
   assert_contains "$out" "Would remove 2 image tags:"
   assert_contains "$out" "$gone:v1"
   assert_contains "$out" "Would remove 1 dangling image"
+  assert_contains "$out" "Would free about 5.0GB at most (shared layers counted) in podman's store"
+  # lazyflk: the same as JSON, with bytes
+  out=$(FLK_ENGINE="$bin/podman" flk images prune --dry-run --json) || fail "dry run --json failed: $out"
+  assert_eq "true 2 5368709120 sizes abc123 true" \
+    "$(json_get dry_run <<<"$out") $(json_get tags <<<"$out" | ruby -rjson -e 'puts JSON.parse($stdin.read).size') $(json_get bytes <<<"$out") $(json_get estimate <<<"$out") $(json_get images.0.id <<<"$out") $(json_get images.0.dangling <<<"$out")"
   grep -qE '^(rmi|image prune)' "$bin/calls" && fail "the dry run removed something: $(cat "$bin/calls")"
   out=$(FLK_ENGINE="$bin/podman" flk images prune 2>&1) || fail "prune failed: $out"
   assert_eq "rmi $gone:v1
 rmi $gone:v2
 image prune -f" "$(grep -E '^(rmi|image prune)' "$bin/calls")" "what it removed"
+  # a deploy's own leftovers: only the untagged images with the app's label
+  : >"$bin/calls"
+  assert_eq 2 "$(FLK_ENGINE="$bin/podman" ruby -I"$FLK_SRC/lib" -rflk -e 'puts Flk::Image.prune_app_dangling!("flkt-old").first')" "removed"
+  assert_eq "rmi d1
+rmi d2" "$(grep -E '^(rmi|image prune)' "$bin/calls")" "only that app's untagged images"
 }
 
 # flk build: can init switch to the image's USER? Read from the rootfs as
