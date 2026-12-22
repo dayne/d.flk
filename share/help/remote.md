@@ -97,7 +97,14 @@ holds `flk.toml` to the peer, into `src/APP/` in its flk state dir
   `site.env` is sent; add it to `.flkignore` if it must not leave this
   host;
 - a file that is gone here is removed there; one that `.flkignore` names
-  is left alone there (logs a hook writes, say);
+  is left alone there (logs a hook writes, say). That includes what was
+  sent before it was ignored: `--delete-ignored` on `launch`, `deploy`
+  or `build` removes from the peer's copy everything `.flkignore` names
+  and says what it removed (`flk build --delete-ignored` to clear it
+  without a release);
+- when more than 1GB is about to be copied, flk says how much and where
+  most of it is before it starts, so a directory the peer doesn't need
+  can go into `.flkignore` first (Ctrl-C stops the copy);
 - the build runs on the peer, with its container engine. Nothing is built
   here;
 - the copy on the peer has a `.flk-origin` file saying where it is from.

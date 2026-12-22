@@ -23,6 +23,7 @@ module Flk
       end
 
       opts = parse_opts(entry, argv) or return puts(Commands.command_help(cmd, sub))
+      raise Error, "--delete-ignored clears another host's copy of the app's directory: this app is on this host" if opts[:delete_ignored]
       min, max = Commands.arity(entry[:args])
       if argv.size < min || (max && argv.size > max)
         what = argv.size < min ? "missing arguments" : "unexpected argument '#{argv[max]}'"

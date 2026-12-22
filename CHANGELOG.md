@@ -26,6 +26,26 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `flk stop-all --check [--json]`: a check before a planned stop or
+  reboot of the host, which stops nothing (spaceengineers #10). It runs
+  the new flk.toml key `[flk] before_host_stop = "CMD"` of every app
+  with a running machine (on the host, in the app's directory, with
+  `FLK_APP` and `FLK_MACHINES`, 60s at most) and prints what each said.
+  A command that exits non-zero objects, and its last line is the
+  reason. Exit 0 when nothing objects, 2 when an app does. JSON: `[{
+  app, machines, command, ok, detail }]`, `ok` null for an app without
+  the key. `config show` has `before_host_stop`. The stop-all of a
+  shutdown asks nobody. (`flk help host`.)
+- `--delete-ignored` on `launch`, `deploy` and `build`, for an app on
+  another host: removes from the peer's copy of the app's directory
+  what `.flkignore` names, and says what it removed (spaceengineers
+  #4). Without it, ignored paths on the peer stay as before.
+- Before copying more than 1GB of an app's directory to another host,
+  flk says how much and where most of it is. (One more ssh connection
+  per send, to measure.)
+
 ## 0.16.1 (2026-12-22)
 
 Fixed:

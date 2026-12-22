@@ -316,6 +316,7 @@ module Flk
                                   "before_roll" => config.before_roll,
                                   "local_before" => config.local_before, # run where flk deploy is typed
                                   "local_after" => config.local_after,
+                                  "before_host_stop" => config.before_host_stop, # run by flk stop-all --check
                                   "warnings" => warning_strings(config),
                                   # what the deploy of the release the machines are on saw in its image (flk build: now)
                                   "image_warnings" => rel ? Array(rel["warnings"]) : nil)

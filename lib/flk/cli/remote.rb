@@ -53,7 +53,8 @@ module Flk
         dir = env = nil
         if SYNCED.include?(name)
           cfg = config_to_send(name, host, argv) || cfg
-          dir, env = send_source(host, cfg)
+          dir, env = send_source(host, cfg, delete_ignored: own.include?("--delete-ignored"))
+          argv -= ["--delete-ignored"] # this host's part of the command
         end
         remote_argv = [*(["-a", @app_name] if @app_name), *argv]
         # status, logs... in the app's directory here mean that app there
@@ -248,7 +249,7 @@ module Flk
 
     # Copies the config's directory to the peer; returns where it is there
     # and the environment the peer's flk needs.
-    def send_source(host, cfg)
+    def send_source(host, cfg, delete_ignored: false)
       cfg.app
       cfg.host # a bad value fails here, before anything is sent
       hi = Peer.hello(host)
@@ -263,8 +264,30 @@ module Flk
       origin = Peer.origin(cfg.dir)
       remote = Peer.src_dir(hi.fetch("root"), cfg.app)
       puts "==> Sending #{cfg.dir} to #{host}:#{remote}"
-      Peer.sync(host, cfg.dir, remote)
+      warn_big_send(host, cfg.dir, Peer.to_send(host, cfg.dir, remote))
+      gone = Peer.sync(host, cfg.dir, remote, delete_ignored: delete_ignored)
+      if delete_ignored
+        tops = gone.map { _1.split("/").first }.tally
+        puts tops.empty? ? "    nothing on #{host} that #{Peer::IGNORE_FILE} names" : "    removed on #{host}: " +
+          tops.map { |t, n| File.directory?(File.join(cfg.dir, t)) || n > 1 ? "#{t}/ (#{n} files and directories)" : t }.join(", ")
+      end
       [remote, { "FLK_ORIGIN" => JSON.generate(origin) }]
+    end
+
+    SEND_WARN_MB = 1024
+
+    # Before a large copy: how much, and where most of it is, while it can
+    # still be stopped (a 20GB directory went to a peer before anyone
+    # thought of .flkignore: spaceengineers BUGS.flk.md #4).
+    def warn_big_send(host, dir, files)
+      return unless files
+      total = files.sum(&:first)
+      limit = (ENV["FLK_SEND_WARN_MB"] || SEND_WARN_MB).to_i * 1024**2
+      return if total < limit || limit.zero?
+      top, bytes = files.group_by { _1[1].split("/").first }.transform_values { |fs| fs.sum(&:first) }.max_by(&:last)
+      where = top && bytes > total / 2 ? ", #{Backup.gb(bytes)} of it in #{top}#{'/' if File.directory?(File.join(dir, top))}" : ""
+      puts Util.yellow("    #{Backup.gb(total)} to copy to #{host}#{where}. What the build and the hooks don't need there " \
+                       "belongs in #{Peer::IGNORE_FILE} (Ctrl-C stops the copy; --delete-ignored later removes what was sent).")
     end
 
     # After a launch or deploy there, -a APP finds the host from anywhere

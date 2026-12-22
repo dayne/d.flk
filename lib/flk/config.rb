@@ -369,6 +369,16 @@ module Flk
     def local_before = deploy_hook("local_before")
     def local_after = deploy_hook("local_after")
 
+    # [flk] before_host_stop (flk only): a host command `flk stop-all
+    # --check` runs in the config's directory before a planned stop of the
+    # host: non-zero means "not now", and its last line says why ("2
+    # players on"). The stop-all a shutdown runs never asks. nil when unset.
+    def before_host_stop
+      cmd = data.dig("flk", "before_host_stop") or return nil
+      raise Error, "[flk] before_host_stop must be a command string" unless cmd.is_a?(String) && !cmd.strip.empty?
+      cmd
+    end
+
     def deploy_hook(key)
       d = data["deploy"]
       return nil unless d.is_a?(Hash) && d[key]

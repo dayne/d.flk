@@ -571,3 +571,50 @@ test_install_sh_hands_the_root_part_to_an_admin() {
   grep -q 'yes=1' <(grep -v -- '--yes|-y)' "$sh") && fail "something other than --yes sets yes"
   rm -rf "$d"
 }
+
+# spaceengineers BUGS.flk.md #10: flk stop-all --check asks each running
+# app ([flk] before_host_stop) and stops nothing. The machines are faked:
+# a process that looks like their firecracker, under a state dir of its own.
+test_stop_all_check_asks_the_running_apps() {
+  local hh="$WORK/stopcheck-$RUN_ID" a out rc=0 pids=()
+  f() { FLK_HOME="$hh" "$FLK_BIN" "$@"; }
+  for a in busy fine quiet down; do
+    mkdir -p "$hh/apps/flkt-$a/machines/m$a" "$hh/src/$a"
+    printf '{"id":"m%s","name":"m%s","tap_index":9,"created_at":"2000-01-01T00:00:00Z","config":{"mounts":[]}}' "$a" "$a" \
+      >"$hh/apps/flkt-$a/machines/m$a/machine.json"
+    printf '{"name":"flkt-%s","releases":[],"config_path":"%s"}' "$a" "$hh/src/$a/flk.toml" >"$hh/apps/flkt-$a/app.json"
+    printf 'app = "flkt-%s"\n[build]\n  image = "x"\n' "$a" >"$hh/src/$a/flk.toml"
+    [[ $a == down ]] && continue
+    (exec -a firecracker tail -f /dev/null "/x/machines/m$a/fc.sock" >/dev/null 2>&1) &
+    pids+=($!); echo $! >"$hh/apps/flkt-$a/machines/m$a/pid"
+  done
+  trap "kill ${pids[*]} 2>/dev/null || true" EXIT
+  printf '[flk]\n  before_host_stop = "echo checking; cat players; test ! -s players"\n' >>"$hh/src/busy/flk.toml"
+  printf '[flk]\n  before_host_stop = "echo $FLK_APP $FLK_MACHINES in $(basename $PWD)"\n' >>"$hh/src/fine/flk.toml"
+  printf '[flk]\n  before_host_stop = "exit 1"\n' >>"$hh/src/down/flk.toml"
+  echo "2 players on" >"$hh/src/busy/players"
+  sleep 0.3
+  out=$(f stop-all --check 2>&1) || rc=$?
+  assert_eq 2 "$rc" "exit 2 when an app objects"
+  assert_contains "$out" "Asking 3 running apps (nothing is stopped)"
+  assert_contains "$out" "flkt-busy objects: 2 players on"
+  assert_contains "$out" "flkt-fine: fine with a stop: flkt-fine mfine in fine"
+  assert_contains "$out" "flkt-quiet: not asked (no [flk] before_host_stop"
+  [[ $out != *flkt-down* ]] || fail "an app with nothing running was asked"
+  assert_contains "$out" "1 app objects to a stop."
+  kill -0 "${pids[@]}" || fail "--check stopped something"
+  out=$(f stop-all --check --json) && fail "--json: exit 0 with an objection"
+  assert_eq "flkt-busy:false:2 players on flkt-fine:true: flkt-quiet::" "$(ruby -rjson -e 'puts JSON.parse($stdin.read).map { |r|
+    [r["app"], r["ok"], (r["detail"] unless r["ok"])].join(":") + (r["machines"].size == 1 ? "" : "!") }.join(" ")' <<<"$out")" "--json"
+  : >"$hh/src/busy/players"
+  out=$(f stop-all --check) || fail "exit 0 when nothing objects: $out"
+  assert_contains "$out" "Nothing objects to a stop."
+  out=$(f -a flkt-quiet stop-all --check) || fail "-a APP"
+  assert_contains "$out" "Asking 1 running app "
+  assert_contains "$(f -a flkt-busy config show --json)" '"before_host_stop": "echo checking'
+  out=$(f stop-all --json 2>&1) && fail "--json without --check stopped the machines"
+  assert_contains "$out" "--json goes with --check"
+  out=$(f stop-all --check --suspend 2>&1) && fail "--check with --suspend"
+  kill "${pids[@]}" 2>/dev/null; sleep 0.2
+  assert_contains "$(f stop-all --check)" "Nothing running"
+}

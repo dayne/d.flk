@@ -290,6 +290,14 @@ To ask whether this flk has a setting, look for its `key` (such as
   file is sparse, so a generous value costs host disk only as it's used.
   `flk machine extend ID --size GB` grows a machine that's already full
   without a deploy.
+- `[flk] before_host_stop = "CMD"` (flk only): the app's answer to "may
+  the host stop now?". `flk stop-all --check` runs CMD on the host, in
+  the config's directory, with `FLK_APP` and `FLK_MACHINES` (the running
+  machines' IDs), for every app with a running machine, and stops
+  nothing. Exit non-zero to object; the last line printed is the reason
+  (`2 players on`). It is for the one about to reboot the host: a
+  shutdown itself asks nobody. A deploy's own gate is `[deploy]
+  before_roll`; the two can call the same script.
 - `[flk] on_host_stop` (flk only): `"stop"` (default) or `"suspend"`:
   what `flk stop-all` does to this app's machines, which is what happens
   when the host shuts down or flk's units are restarted. With

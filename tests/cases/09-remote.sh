@@ -155,6 +155,38 @@ test_a_second_send_removes_what_is_gone_and_keeps_what_is_ignored() {
   assert_eq kept "$(cat "$there/logs/hook.log")" "an ignored path on the peer survives"
 }
 
+# spaceengineers BUGS.flk.md #4: a large send says so before it copies,
+# and --delete-ignored clears from the peer what .flkignore names.
+test_a_big_send_is_announced_and_ignored_paths_can_be_cleared() {
+  local there="$R/peer1-state/src/$PEER_APP" out
+  mkdir -p "$SRC/big/deep"; head -c 3000000 /dev/zero >"$SRC/big/deep/blob"; echo x >"$SRC/big/small"
+  out=$(here launch --no-deploy 2>&1) || fail "launch: $out"
+  [[ $out != *"to copy to"* ]] || fail "3MB was announced as a large send: $out"
+  rm -rf "$there/big"
+  out=$(FLK_SEND_WARN_MB=1 here launch --no-deploy 2>&1) || fail "launch: $out"
+  assert_contains "$out" "GB to copy to peer1, "
+  assert_contains "$out" "of it in big/. What the build and the hooks don't need there belongs in .flkignore"
+  [[ -f $there/big/deep/blob ]] || fail "the directory wasn't sent"
+  # ignored afterwards: it stays there, as every ignored path does...
+  echo "big/" >>"$SRC/.flkignore"
+  out=$(FLK_SEND_WARN_MB=1 here launch --no-deploy 2>&1) || fail "launch: $out"
+  [[ $out != *"to copy to"* ]] || fail "an ignored directory counted as to be sent"
+  [[ -f $there/big/deep/blob && -f $there/logs/hook.log ]] || fail "ignored paths on the peer were touched"
+  # ...until --delete-ignored (a deploy's marker there is never removed)
+  echo "from a deploy" >"$there/.flk-origin"
+  out=$(here launch --no-deploy --delete-ignored 2>&1) || fail "launch --delete-ignored: $out"
+  assert_contains "$out" "removed on peer1: "
+  assert_contains "$out" "big/ (4 files and directories)"
+  assert_contains "$out" "logs/ (2 files and directories)"
+  [[ ! -e $there/big && ! -e $there/logs ]] || fail "the ignored paths are still on the peer"
+  [[ -f $there/flk.toml && -f $there/.flk-origin && -f $there/bin/hook2 ]] || fail "more than the ignored paths was removed: $(ls -A "$there" "$there/bin" | tr "\n" " ")"
+  [[ -f $SRC/big/deep/blob && -f $SRC/logs/a.log ]] || fail "this host's files were removed"
+  assert_contains "$(here launch --no-deploy --delete-ignored 2>&1)" "nothing on peer1 that .flkignore names"
+  out=$(WITH_HOST=local here launch --no-deploy --delete-ignored 2>&1) && fail "--delete-ignored on this host"
+  assert_contains "$out" "this app is on this host"
+  rm -rf "$SRC/big"; sed -i '/^big\/$/d' "$SRC/.flkignore"
+}
+
 test_host_peers() {
   local out; out=$(here peers --json)
   assert_eq peer1 "$(json_get 0.name <<<"$out")"
