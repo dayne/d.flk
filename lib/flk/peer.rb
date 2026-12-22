@@ -188,16 +188,33 @@ module Flk
 
     # Copy an app's directory to the peer: everything but .git and what
     # .flkignore lists (hooks need the repo's scripts and its site.env).
-    # Files that are gone here go there too; ignored ones are left alone.
-    def sync(name, dir, remote_dir)
+    # Files that are gone here go there too; ignored ones are left alone,
+    # unless delete_ignored: then what .flkignore names is removed from
+    # the peer's copy (spaceengineers BUGS.flk.md #4: a directory sent
+    # before it was ignored). Returns the paths removed there.
+    def sync(name, dir, remote_dir, delete_ignored: false)
+      out, st = Open3.capture2e(*rsync_argv(name, dir, remote_dir, "-i", *("--delete-excluded" if delete_ignored)))
+      raise Error, "rsync of #{dir} to #{name} failed: #{out.lines.last(3).join.strip}" unless st.success?
+      out.lines.filter_map { _1[/\A\*deleting\s+(.+)\n/, 1] }
+    end
+
+    # What a sync would copy: [[bytes, path], ...], files only. A dry run
+    # (one more connection), so the size is known before anything is
+    # sent. nil when rsync can't say.
+    def to_send(name, dir, remote_dir)
+      out, st = Open3.capture2e(*rsync_argv(name, dir, remote_dir, "-n", "--out-format=%l\t%n"))
+      return nil unless st.success?
+      out.lines.filter_map { |l| (md = /\A(\d+)\t(.*[^\/])\n/.match(l)) && [md[1].to_i, md[2]] }
+    end
+
+    def rsync_argv(name, dir, remote_dir, *more)
       raise Error, "rsync is needed to send #{dir} to #{name}" unless Util.which("rsync")
       # rsync splits -e on spaces and reads quotes, not backslashes (shelljoin's BatchMode\=yes)
       rsh = [*ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"].map { _1.match?(%r{\A[\w@%+=:,./-]+\z}) ? _1 : "'#{_1}'" }.join(" ")
-      cmd = ["rsync", "-a", "-s", "--delete", "--mkpath", "-e", rsh, "--exclude=/.git/", "--filter=P /#{MARKER}"]
+      cmd = ["rsync", "-a", "-s", "--delete", "--mkpath", "-e", rsh, "--exclude=/.git/", "--filter=P /#{MARKER}", *more]
       ignore = File.join(dir, IGNORE_FILE)
       cmd << "--exclude-from=#{ignore}" if File.exist?(ignore)
-      out, st = Open3.capture2e(*cmd, "#{dir.chomp('/')}/", "#{dest(name)}:#{remote_dir}/")
-      raise Error, "rsync of #{dir} to #{name} failed: #{out.lines.last(3).join.strip}" unless st.success?
+      [*cmd, "#{dir.chomp('/')}/", "#{dest(name)}:#{remote_dir}/"]
     end
 
     # Where this copy of the source is from, for the release made from it:

@@ -90,9 +90,17 @@ module Flk
                 "Run by a unit, it sends a host.started event first (boot: true at a boot of the host, false at a restart of flk's units).",
                 "-a APP limits it to one app."] },
       { name: "stop-all", group: "Host",
-        opts: [["--suspend", "Suspend every machine that can be, whatever its app's on_host_stop says"]],
+        opts: [["--suspend", "Suspend every machine that can be, whatever its app's on_host_stop says"],
+               ["--check", "Stop nothing: ask each running app whether a stop suits it now ([flk] before_host_stop)"],
+               JSON_OPT], json: true,
         summary: "Gracefully stop every running machine, remembering to resume them",
-        notes: ["What the host does at shutdown (flk-machines.service): all machines stop in parallel, each with its kill_timeout, and `flk resume` brings them back.",
+        notes: ["--check is for the one about to reboot the host or restart flk's units: it stops nothing. For each app with a " \
+                "running machine it runs the app's [flk] before_host_stop command (on the host, in the app's directory, with " \
+                "FLK_APP and FLK_MACHINES; 60s at most) and prints what each said. A command that exits non-zero objects, and " \
+                "its last line is the reason (\"2 players on\"). Exit 0: nothing objects; exit 2: an app does. An app without " \
+                "the key isn't asked. --json (with --check): [{ app, machines: [ID], command, ok (true, false, or null when " \
+                "not asked), detail }]. The stop-all of a shutdown asks nobody: it can't be refused.",
+                "What the host does at shutdown (flk-machines.service): all machines stop in parallel, each with its kill_timeout, and `flk resume` brings them back.",
                 "Run by a unit, it sends a host.stopping event first (shutdown: true when the host is going down, false when only flk's units stop).",
                 "Machines of an app with [flk] on_host_stop = \"suspend\" are suspended instead (flk machine suspend): their memory " \
                 "goes to disk and flk resume goes on from it, so the app doesn't start again. One that can't be suspended " \
@@ -107,12 +115,14 @@ module Flk
                ["--port PORT", Integer, "internal_port in the generated flk.toml (default 8080)"],
                ["--cpus N", Integer, "vCPUs in the generated flk.toml (default 1)"],
                ["--memory MB", Integer, "Memory in the generated flk.toml (default 256)"],
-               ["--no-deploy", "Register the app but don't deploy"]],
+               ["--no-deploy", "Register the app but don't deploy"],
+               ["--delete-ignored", "For an app on another host: remove from its copy there what .flkignore names"]],
         summary: "Create flk.toml (if missing) in the current directory, register the app, deploy",
         notes: ["An existing flk.toml or fly.toml is used as-is; the options only shape a new one.",
                 "Deploys right away unless --no-deploy, or there's no Dockerfile / [build] image yet."] },
       { name: "build", group: "Apps",
-        opts: [["--image IMAGE", "Inspect this image instead of building"], ["--json", "Print JSON"]], json: true,
+        opts: [["--image IMAGE", "Inspect this image instead of building"], ["--json", "Print JSON"],
+               ["--delete-ignored", "For an app on another host: remove from its copy there what .flkignore names"]], json: true,
         summary: "Build the image and rootfs as a deploy would, and say what flk will do with them (no release, no machines)",
         notes: ["Reads flk.toml / fly.toml like deploy, but needs no registered app: use it while writing a Dockerfile.",
                 "Reports how the machine will boot (shell init, or the static one for images without /bin/sh), the command, " \
@@ -130,7 +140,8 @@ module Flk
                ["--no-backup", "Skip this deploy's [flk.backup] before_deploy backups (and so the volumes' way back)"],
                ["--no-preflight", "Skip the [deploy] preflight command"],
                ["--no-before-roll", "Skip the [deploy] before_roll command"],
-               ["--no-local-hooks", "Skip the [deploy] local_before and local_after commands"]],
+               ["--no-local-hooks", "Skip the [deploy] local_before and local_after commands"],
+               ["--delete-ignored", "For an app on another host: remove from its copy there what .flkignore names"]],
         summary: "Build the image and roll machines to a new release",
         notes: ["Reads flk.toml / fly.toml in the current directory, or with -a APP the file flk recorded at the app's last launch/deploy, so it works from anywhere.",
                 "Creates machines on the first deploy (count from `flk scale count`, default 1); later deploys stop, update and reboot each machine in turn.",
@@ -618,7 +629,7 @@ module Flk
                                             "Without it, [flk] host in flk.toml decides for commands about the app: flk help remote"]].freeze
 
     EXIT_CODES = { 0 => "success", 1 => "error (message on stderr, starting with 'Error:')",
-                   CLI_CHECK_FAILED => "flk check: it ran, and a health check is failing", 130 => "interrupted (Ctrl-C)" }.freeze
+                   CLI_CHECK_FAILED => "flk check: it ran, and a health check is failing; flk stop-all --check: an app objects to a stop", 130 => "interrupted (Ctrl-C)" }.freeze
 
     module_function
 

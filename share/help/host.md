@@ -39,6 +39,21 @@ its own downloads (`flk setup`), not the distro's.
 **Reboots.** Machines stop gracefully at shutdown and come back at boot
 (the services above). `flk stop-all` / `flk resume` do the same by hand.
 
+**Before a reboot: ask the apps.** `flk stop-all --check` stops nothing.
+It runs each running app's `[flk] before_host_stop` command and prints
+what each said:
+
+    $ flk stop-all --check
+    ==> Asking 3 running apps (nothing is stopped)
+      ✘ spaceengineers-flk objects: 2 players on
+      ✔ minecraft-flk: fine with a stop: nobody on
+      - mqtt-flk: not asked (no [flk] before_host_stop in its flk.toml)
+    1 app objects to a stop.
+
+Exit 0 means nothing objects, 2 that an app does (`--json` for a
+script; `flk -H HOST stop-all --check` for another host). The shutdown
+itself never asks: a reboot can't be refused, so check before typing it.
+
 **Suspend instead of stop.** A stop and a boot cost every app its own
 start-up (a world loading, a JVM warming). With `[flk] on_host_stop =
 "suspend"` in an app's flk.toml (then a deploy), `flk stop-all` writes

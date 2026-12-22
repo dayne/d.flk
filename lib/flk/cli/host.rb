@@ -132,7 +132,71 @@ module Flk
     # A machine whose app says on_host_stop = "suspend" (or any, with
     # --suspend) is suspended instead, and stopped the usual way when
     # that can't be done: going down must not fail on it.
+    # flk stop-all --check: what a stop of the host would interrupt, as
+    # the apps themselves say (spaceengineers BUGS.flk.md #10). Each app
+    # with a running machine is asked through its [flk] before_host_stop
+    # command, all at once; nothing is stopped.
+    def stop_all_check(o)
+      raise Error, "--check stops nothing: it doesn't go with --suspend" if o[:suspend]
+      running = lifecycle_machines.select(&:running?).group_by { _1.app.name }
+      rows = running.map do |name, ms|
+        Thread.new do
+          row = { "app" => name, "machines" => ms.map(&:id), "command" => nil, "ok" => nil, "detail" => nil }
+          begin
+            cfg = config_for(name) or next row.merge("detail" => "flk can't find its flk.toml")
+            cmd = cfg.before_host_stop or next row
+            ok, last = ask_app(cmd, cfg.dir, "FLK_APP" => name, "FLK_MACHINES" => ms.map(&:id).join(" "))
+            row.merge("command" => cmd, "ok" => ok, "detail" => last)
+          rescue Error => e
+            row.merge("detail" => e.message)
+          end
+        end
+      end.map(&:value)
+      objecting = rows.count { _1["ok"] == false }
+      if o[:json]
+        puts JSON.pretty_generate(rows)
+      elsif rows.empty?
+        puts "Nothing running: a stop interrupts nothing"
+      else
+        puts "==> Asking #{rows.size} running app#{'s' if rows.size > 1} (nothing is stopped)"
+        rows.each do |r|
+          said = r["detail"] ? ": #{r['detail']}" : ""
+          puts case r["ok"]
+               when true then "  #{Util.green('✔')} #{r['app']}: fine with a stop#{said}"
+               when false then "  #{Util.red('✘')} #{r['app']} objects#{said}"
+               else "  - #{r['app']}: not asked#{r['detail'] ? said : ' (no [flk] before_host_stop in its flk.toml)'}"
+               end
+        end
+        puts objecting.zero? ? "Nothing objects to a stop." : "#{objecting} app#{'s' if objecting > 1} object#{'s' if objecting == 1} to a stop."
+      end
+      exit Commands::CLI_CHECK_FAILED unless objecting.zero?
+    end
+
+    ASK_TIMEOUT = 60
+
+    # Runs an app's command; [passed, its last line]. One that hangs is
+    # stopped and counts as an objection: nobody answered for the app.
+    def ask_app(cmd, dir, env)
+      Open3.popen2e(env, "sh", "-c", cmd, chdir: dir, in: File::NULL, pgroup: true) do |_i, out, t|
+        text = +""
+        reader = Thread.new { out.each_line { text << _1 } rescue nil }
+        unless t.join(ASK_TIMEOUT)
+          Process.kill("TERM", -t.pid) rescue nil
+          reader.join(2)
+          next [false, "no answer in #{ASK_TIMEOUT}s"]
+        end
+        reader.join(2)
+        last = text.scrub.lines.map(&:strip).reject(&:empty?).last
+        st = t.value
+        [st.success?, last || (st.success? ? nil : (st.exitstatus ? "exit #{st.exitstatus}" : "signal #{st.termsig}"))]
+      end
+    rescue SystemCallError => e
+      [false, e.message]
+    end
+
     def cmd_stop_all(_args, o)
+      return stop_all_check(o) if o[:check]
+      raise Error, "--json goes with --check" if o[:json]
       todo = lifecycle_machines.select(&:running?)
       host_stopping(todo.size)
       return puts("Nothing running") if todo.empty?
