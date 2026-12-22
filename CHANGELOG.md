@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.16.0 (2026-12-22)
+
 Added:
 
 - `flk files cp` for an app on another host (`[flk] host`, `-H`) takes
