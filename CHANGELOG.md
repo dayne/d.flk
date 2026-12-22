@@ -26,6 +26,17 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- A host setting, `memory_reserve_mb`: memory kept for the host itself,
+  for a host that is also somebody's desk (asked by nexus). `flk doctor`
+  and the host checks warn (`memory`) when the memory of the machines
+  that run or should, plus the reserve, is more than the host has; a
+  deploy or `flk machine start` that would pass it prints a note and
+  goes on. Nothing is refused. `memory` in `flk doctor --json` has
+  `reserve_mb` (null when unset). Unset, nothing changes. Set it with
+  `flk config set memory_reserve_mb=MB`.
+
 ## 0.17.0 (2026-12-22)
 
 Added:

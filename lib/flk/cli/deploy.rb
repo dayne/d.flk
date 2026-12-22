@@ -137,6 +137,9 @@ module Flk
       origin = note_origin(cfg)
 
       deploy_capacity!(a, mconfig) # before the slow build
+      counted = a.machines.select { _1.running? || _1.desired_state == "started" }
+      memory_reserve_note([counted.size, 1].max * mconfig["memory_mb"].to_i - counted.sum { _1.config["memory_mb"].to_i },
+                          "this deploy of #{a.name}")
       version = (a.meta["releases"].last&.dig("version") || 0) + 1
       if o[:no_preflight]
         puts Util.yellow("Skipping [deploy] preflight (--no-preflight)") if cfg.preflight

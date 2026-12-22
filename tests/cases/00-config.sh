@@ -218,6 +218,35 @@ test_doctor_json() {
   assert_eq '[2048,1024,true]' "$(ruby -I"$FLK_SRC/lib" -rflk -rjson -e 'c = Flk::CLI.new
     m = c.send(:host_memory, "MemTotal:  2097152 kB\nMemFree: 1 kB\nMemAvailable: 1048576 kB\n")
     puts JSON.generate([m["total_mb"], m["available_mb"], c.send(:host_memory, "garbage").nil?])')" "host_memory"
+  # nexus's ask: memory kept for the host (memory_reserve_mb). Judged from
+  # what machines are set to use; a warning in doctor, a note at a deploy.
+  local h="$WORK/reserve-$RUN_ID.toml"
+  assert_eq '[null,null,null,512,1536,"warn","pass","pass"]' "$(FLK_HOST_CONFIG="$h" ruby -I"$FLK_SRC/lib" -rflk -rjson -e 'c = Flk::CLI.new
+    o = ->(m, add = 0) { c.send(:memory_over, m, add) }
+    base = { "total_mb" => 4096, "machines_mb" => 2560, "running_mb" => 0, "available_mb" => 3000 }
+    c.define_singleton_method(:host_memory) { |*| @mem }
+    st = ->(m) { c.instance_variable_set(:@mem, m); r = nil; c.send(:memory_check, ->(*a) { r = a }); r[2] }
+    puts JSON.generate([o[nil], o[base], o[base.merge("reserve_mb" => 1536)], o[base.merge("reserve_mb" => 2048)],
+                        o[base.merge("reserve_mb" => 2048), 1024], st[base.merge("reserve_mb" => 2048)],
+                        st[base.merge("reserve_mb" => 1536)], st[base]])')" "memory_over and the check"
+  out=$(FLK_HOST_CONFIG="$h" "$FLK_BIN" config set memory_reserve_mb=0 2>&1) && fail "a reserve of 0 was set"
+  FLK_HOST_CONFIG="$h" "$FLK_BIN" config set memory_reserve_mb=999999999 >/dev/null 2>&1 && fail "an absurd reserve was set"
+  FLK_HOST_CONFIG="$h" "$FLK_BIN" config set memory_reserve_mb=15999999 >/dev/null || fail "config set memory_reserve_mb"
+  out=$(FLK_HOST_CONFIG="$h" "$FLK_BIN" doctor --json || true)
+  assert_eq "15999999 warn true" "$(ruby -rjson -e 'd = JSON.parse(ARGV[0]); c = d["checks"].find { _1["id"] == "memory" }
+    puts [d["memory"]["reserve_mb"], c["status"], c["label"].match?(/reserved for the host: [\d.]+G more than the host has/) && c["hint"].include?("memory_reserve_mb")].join(" ")' "$out")" "doctor warns past the reserve"
+  assert_contains "$(FLK_HOST_CONFIG="$h" "$FLK_BIN" help --all --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["host_keys"].find { _1["name"] == "memory_reserve_mb" }.to_json')" '"type":"number","settable":true,"min":1'
+  # a start that adds to what machines are set to use says so, and goes on (here: to a machine with no release)
+  local hh="$WORK/reserve-home-$RUN_ID"; mkdir -p "$hh/apps/flkt-res/machines/mres"
+  printf '{"id":"mres","name":"mres","tap_index":9,"desired_state":"stopped","created_at":"2000-01-01T00:00:00Z","config":{"memory_mb":256,"mounts":[]}}' \
+    >"$hh/apps/flkt-res/machines/mres/machine.json"
+  out=$(FLK_HOME="$hh" FLK_HOST_CONFIG="$h" "$FLK_BIN" -a flkt-res machine start mres 2>&1 || true)
+  assert_contains "$out" "note: with machine mres [mres] started, machines are set to use 0.2G"
+  assert_contains "$out" "is reserved for the host (memory_reserve_mb)"
+  FLK_HOST_CONFIG="$h" "$FLK_BIN" config unset memory_reserve_mb >/dev/null
+  out=$(FLK_HOME="$hh" FLK_HOST_CONFIG="$h" "$FLK_BIN" -a flkt-res machine start mres 2>&1 || true)
+  [[ $out != *"reserved for the host"* ]] || fail "a note without a reserve"
+  rm -rf "$h" "$hh"
 }
 
 # Two host checks with a setting each: room on the disk under flk's

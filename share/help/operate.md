@@ -62,7 +62,9 @@ disks under flk's state and volumes, backups and their copies) and keeps
 each result. `flk events --all` gets `host.problem` when one starts to
 warn or fail and `host.recovered` when it passes again, once each.
 `flk check --host` runs them by hand and shows since when each has been
-failing. Two of them have a host setting (`flk config set`):
+failing. Some of them have a host setting (`flk config set`):
+`memory_reserve_mb` (unset: when set, warn when the machines' memory
+plus this much kept for the host itself is more than the host has),
 `disk_warn_percent` (90: warn when a disk is that full) and
 `backup_warn_days` (unset: when set, warn when a volume that is being
 backed up has no backup that recent, which is how a backup job that

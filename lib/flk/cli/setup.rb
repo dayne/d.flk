@@ -242,7 +242,8 @@ module Flk
     end
 
     # The host's memory and what machines are set to take of it, in MB:
-    # { total_mb, available_mb, machines_mb, running_mb }. machines_mb is
+    # { total_mb, available_mb, machines_mb, running_mb, reserve_mb }
+    # (reserve_mb: the host's memory_reserve_mb, or nil). machines_mb is
     # the memory_mb of every machine that runs or should (flk resume would
     # start it); running_mb of those running now. A machine uses its
     # memory as its guest touches it, so available_mb already has what the
@@ -254,16 +255,48 @@ module Flk
       mb = ->(list) { list.sum { _1.config["memory_mb"].to_i } }
       running = ms.select(&:running?)
       { "total_mb" => kb["MemTotal"] / 1024, "available_mb" => kb["MemAvailable"] / 1024,
-        "machines_mb" => mb[(running + ms.select { _1.desired_state == "started" }).uniq(&:id)], "running_mb" => mb[running] }
+        "machines_mb" => mb[(running + ms.select { _1.desired_state == "started" }).uniq(&:id)], "running_mb" => mb[running],
+        "reserve_mb" => (Host.settings["memory_reserve_mb"] rescue nil) } # a broken host.toml is doctor's own check
     end
 
-    # Told, never judged: how much is too much depends on what the
-    # machines really use (flk machine stats).
+    # How many MB the machines' memory (and `adding` more), with the
+    # host's reserve, is past what the host has; nil when it fits or no
+    # reserve is set. Counted from what machines are set to use, not from
+    # what is free now: a guest takes its memory as it touches it.
+    def memory_over(m, adding = 0)
+      return nil unless m && m["reserve_mb"]
+      over = m["machines_mb"] + adding + m["reserve_mb"] - m["total_mb"]
+      over.positive? ? over : nil
+    end
+
+    MEM_GB = ->(v) { format("%.1fG", v / 1024.0) }
+
+    # Before a deploy or a machine start that adds `adding` MB to what
+    # machines are set to use: a note when that passes the host's reserve
+    # (nexus is also a desk: a trial machine beside the game took what
+    # the desktop needed). A warning; nothing is refused.
+    def memory_reserve_note(adding, what)
+      m = host_memory
+      over = memory_over(m, adding) or return
+      puts Util.yellow("note: with #{what}, machines are set to use #{MEM_GB[m['machines_mb'] + adding]} of this host's " \
+                       "#{MEM_GB[m['total_mb']]}, and #{MEM_GB[m['reserve_mb']]} is reserved for the host (memory_reserve_mb): " \
+                       "#{MEM_GB[over]} too much. Going on anyway; flk doctor has the numbers.")
+    end
+
+    # Told, and judged only against a reserve the host's owner set
+    # (memory_reserve_mb): without one, how much is too much depends on
+    # what the machines really use (flk machine stats).
     def memory_check(record)
       m = host_memory or return
-      gb = ->(v) { format("%.1fG", v / 1024.0) }
+      gb = MEM_GB
       label = "memory: #{gb[m['total_mb']]}, #{gb[m['available_mb']]} available; machines are set to use #{gb[m['machines_mb']]}"
       label += " (#{gb[m['running_mb']]} of it running now)" if m["running_mb"] != m["machines_mb"]
+      label += "; #{gb[m['reserve_mb']]} reserved for the host" if m["reserve_mb"]
+      if (over = memory_over(m))
+        return record["memory", "#{label}: #{gb[over]} more than the host has", "warn",
+                      "lower a machine's memory ([[vm]] memory_mb, then flk deploy), stop one (flk machine stop), " \
+                      "or lower the reserve (flk config set memory_reserve_mb=MB)"]
+      end
       record["memory", label, "pass", nil]
     end
 

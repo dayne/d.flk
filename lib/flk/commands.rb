@@ -73,9 +73,11 @@ module Flk
         summary: "Check host readiness",
         notes: ['--json prints {"schema", "ok", "checks": [{"id", "label", "status", "hint"}], "services": [...], "kernel", "memory"}; id names what is checked and stays the same while the label\'s wording and numbers change (a check that finds several problems repeats it); status is pass, fail or warn. warn means flk works but an optional feature (port forwarding) is off; ok is false only when a check fails.',
                 'services: flk-net.service, flk-machines.service and flk-tmux.service as systemd sees them: {"unit", "installed", "enabled", "active", "sub", "result", "since"}.',
-                'memory: {"total_mb", "available_mb", "machines_mb", "running_mb"}: the host\'s memory, what is free for more ' \
+                'memory: {"total_mb", "available_mb", "machines_mb", "running_mb", "reserve_mb"}: the host\'s memory, what is free for more ' \
                 "(a machine takes its memory as its guest uses it, so this already counts the running ones), the memory_mb of every " \
-                "machine that runs or should, and of those running now. flk only tells it: nothing warns."] },
+                "machine that runs or should, and of those running now; reserve_mb is the host setting memory_reserve_mb (null: unset). " \
+                "Without a reserve flk only tells it; with one, the memory check warns when machines_mb plus the reserve " \
+                "is more than total_mb."] },
       { name: "version", group: "Setup", summary: "Print the flk version", opts: [JSON_OPT], json: true,
         notes: ['--json prints {"schema", "version", "host", "root", "subnet"}: host is this host\'s name among flk hosts ' \
                 "(name in host.toml, else the hostname), root its state dir, subnet its machines' network. " \
@@ -267,6 +269,9 @@ module Flk
                          "For flk doctor and the host checks: disk_warn_percent (default 90) warns when a disk under flk's " \
                          "state or volumes is that full; backup_warn_days (unset: not checked) warns when a volume that has " \
                          "backups has none that recent, which is how a backup job that stopped shows.",
+                         "memory_reserve_mb (unset: not checked): memory kept for the host itself, for a host that is also " \
+                         "somebody's desk. flk doctor warns when the memory of the machines that run or should, plus this, is " \
+                         "more than the host has; a deploy or flk machine start that would pass it says so and goes on.",
                          "Values are written to #{Host::PATH} (created if missing), and checked before the file is " \
                          "replaced (a bad value leaves it unchanged). Run `flk doctor` to verify."] },
                { name: "unset", args: "KEY...",
