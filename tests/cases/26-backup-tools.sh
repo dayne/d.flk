@@ -76,6 +76,10 @@ test_restore_leftovers_are_listed_and_deleted() {
   out=$(flk volumes list --json | ruby -rjson -e 'l = JSON.parse($stdin.read).find { _1["name"] == "left" }["restore_leftovers"]
     puts "#{l.size} #{l.all? { File.exist?(_1["path"]) && _1["bytes"].is_a?(Integer) && _1["at"] }}"')
   assert_eq "2 true" "$out" "two images kept, with size and time"
+  # the time in the file's name is UTC, wherever the host is (lazyflk, 2026-12-22)
+  out=$(TZ=America/Anchorage flk volumes list --json | ruby -rjson -rtime -e 'l = JSON.parse($stdin.read).find { _1["name"] == "left" }["restore_leftovers"]
+    puts l.all? { (Time.now - Time.parse(_1["at"])).between?(0, 120) && _1["path"].end_with?(Time.parse(_1["at"]).utc.strftime("%Y%m%dT%H%M%SZ")) }')
+  assert_eq true "$out" "a leftover's time is the one in its name"
   assert_contains "$(flk volumes list)" "left: 2 images kept from before a restore"
   assert_eq 2 "$(flk disk --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["apps"].find { _1["app"] == ARGV[0] }["restore_leftovers"]["count"]' "$APP")" "flk disk counts them"
   assert_contains "$(flk disk)" "Kept from before a restore"

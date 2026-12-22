@@ -324,6 +324,10 @@ module Flk
                ["--no-tail", "Print and exit, even in a terminal"]],
         summary: "Serial console output (app stdout/stderr and boot messages)",
         notes: ["Follows new output only when stdout is a terminal; piped or run by an agent it prints the last lines and exits.",
+                "A follower (-f) keeps up with the app's machines: one made while it runs (a deploy after a machine destroy) " \
+                "is followed from its first line, under a `==> FILE <==` line as tail prints between files, and a destroyed one " \
+                "is dropped. With no machine left it waits for the next; it ends with an error when the app is destroyed, " \
+                "or with -i when that machine is.",
                 "Each machine keeps console.log and moves it to console.log.1 when it passes a size limit: " \
                 "the app's [flk] log_max_mb, else the host's FLK_LOG_MAX_MB (default 10MB).",
                 "--boot prints everything since the machine last booted (a start, a restart, a deploy), however much " \
@@ -482,7 +486,18 @@ module Flk
             notes: ["Like cp -r: into an existing directory it goes inside it; a file in the volume is replaced. " \
                     "Modes come from the copied file (also when it replaces one: the local file's mode, not the old one's; " \
                     "chmod it first if needed); owners come from --owner or the directory copied into, not the host's user IDs.",
-                    "Examples: flk files cp ./server.properties world:/ ; flk files cp world:/logs ./logs"] },
+                    "Examples: flk files cp ./server.properties world:/ ; flk files cp world:/logs ./logs",
+                    "For an app on another host ([flk] host, -H) the side that isn't VOL:PATH is a path on this host: " \
+                    "the files cross over ssh as a tar stream. A local file named like VOL:PATH is written ./NAME:PATH."] },
+          { name: "receive", args: "VOL:PATH", hidden: true,
+            opts: [["--from LABEL", "What the files are called in messages (HOST:PATH)"],
+                   ["--owner UID[:GID]", "Owner of the new files (default: the target directory's owner)"]],
+            summary: "Copy the one file or directory of a tar stream on stdin into a volume " \
+                     "(the far end of files cp from another host; run by flk itself)" },
+          { name: "send", args: "VOL:PATH", hidden: true,
+            opts: [BACKUP_TO_OPT, ["--backup BACKUP", "Read a backup of VOL instead"]],
+            summary: "Write a file or directory of a volume to stdout as a tar stream " \
+                     "(the far end of files cp to another host; run by flk itself)" },
           { name: "rm", args: "VOL:PATH", opts: [["-r", "--recursive", "Delete a directory and everything in it"]],
             summary: "Delete a file (or with -r, a directory) in a volume; its machine must be stopped" },
           { name: "mkdir", args: "VOL:PATH",

@@ -26,6 +26,32 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `flk files cp` for an app on another host (`[flk] host`, `-H`) takes
+  its local side from the host it is typed at (spaceengineers #5): `flk
+  files cp ./file VOL:/dir/` sends this host's file into the volume on
+  the peer, `flk files cp VOL:/dir ./here` brings it back, `--backup`
+  and `--owner` as on one host. It reaches a stopped machine's volume
+  from the desk. Until now both sides were read on the peer. Both hosts
+  need this version. (`flk help remote`.)
+
+Fixed:
+
+- `flk logs -f` follows the app's machines, not the log files it found
+  when it started (spaceengineers #8): a machine made while it runs is
+  followed from its first line, a destroyed one is dropped, and with no
+  machine left it waits for the next. It ends with an error (exit 1)
+  when the app is destroyed, or with `-i ID` when that machine is. For
+  a tool that reads the stream: the first output of a new machine comes
+  after an empty line and a `==> FILE <==` line, as tail prints between
+  files; an app with several machines had those already. A follower on
+  another host gets this when that host is updated.
+- A restore leftover's `at` (`volumes list --json`, `flk disk --json`)
+  is the time in the file's name. On a host not on UTC it was off by
+  the host's offset, and `volumes restore NAME --discard-previous`
+  could say "kept since -1d ago" (reported by lazyflk).
+
 ## 0.15.0 (2026-12-21)
 
 Added:

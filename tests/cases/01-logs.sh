@@ -82,6 +82,70 @@ second machine" "$out" "two machines"
   assert_eq $'--- flk: booting fake2 (release v1) at T7 ---\nsecond machine' "$(flk logs --boot -i fake2)" "-i with --boot"
 }
 
+# spaceengineers BUGS #8: a follower takes up the app's new machines and
+# drops destroyed ones; with -i it ends when its machine is gone.
+test_logs_follow_keeps_up_with_machines() {
+  local md="$FLK_HOME/apps/$APP/machines" out rc=0
+  fake_machine() { # ID
+    mkdir -p "$md/$1"
+    printf '{"id":"%s","name":"%s","tap_index":99,"created_at":"2000-01-01T00:00:0%sZ","config":{"mounts":[]}}' \
+      "$1" "$1" "${1#fake}" >"$md/$1/machine.json"
+  }
+  trap "rm -rf '$md'/fake[345]" EXIT
+  fake_machine fake3
+  local log="$md/fake3/console.log" new="$md/fake4/console.log"
+  printf 'one\ntwo\nthree\n' >"$log"
+  ( sleep 1; echo "old machine, later" >>"$log"
+    sleep 0.6; echo "before the rotation" >>"$log"; mv "$log" "$log.1"; echo "after the rotation" >"$log"
+    sleep 0.6; echo "its last words" >>"$log"; rm -rf "$md/fake3"
+    fake_machine fake4; echo "new machine" >"$new"
+    sleep 2; echo "new machine, later" >>"$new" ) &
+  out=$(timeout 7 "$FLK_BIN" -a "$APP" logs -f -n 2 2>&1) || rc=$?
+  wait
+  assert_eq 124 "$rc" "the follower outlives its first machine"
+  assert_eq "two
+three
+old machine, later
+before the rotation
+after the rotation
+its last words
+
+==> $new <==
+new machine
+new machine, later" "$out" "rotated, destroyed, and the new machine from its first line"
+
+  # two machines from the start: tail's headers, then one whenever the output changes log
+  fake_machine fake5
+  local log5="$md/fake5/console.log"
+  printf 'a\nb\n' >"$log5"
+  ( sleep 1; echo "more from 4" >>"$new"; sleep 0.6; echo "more from 5" >>"$log5"; echo "and more" >>"$log5" ) &
+  rc=0; out=$(timeout 3 "$FLK_BIN" -a "$APP" logs -f -n 1 2>&1) || rc=$?
+  wait
+  assert_eq 124 "$rc"
+  assert_eq "==> $new <==
+new machine, later
+
+==> $log5 <==
+b
+
+==> $new <==
+more from 4
+
+==> $log5 <==
+more from 5
+and more" "$out" "two machines followed"
+  assert_eq "" "$(timeout 2 "$FLK_BIN" -a "$APP" logs -f -n 0 2>&1 | grep -v -e '^==> ' -e '^$' || true)" "-n 0 -f prints nothing old"
+
+  # -i: one machine only, and an end when it is gone
+  ( sleep 1; echo "bye" >>"$log5"; echo "not followed" >>"$new"; sleep 0.3; rm -rf "$md/fake5" ) &
+  rc=0; out=$(timeout 6 "$FLK_BIN" -a "$APP" logs -f -n 0 -i fake5 2>&1) || rc=$?
+  wait
+  assert_eq 1 "$rc" "-i ends when its machine is destroyed"
+  assert_contains "$out" "bye"
+  assert_contains "$out" "machine fake5 of $APP is gone"
+  [[ $out != *"not followed"* ]] || fail "-i followed another machine: $out"
+}
+
 test_logpipe_rotates() {
   local d; d=$(mktemp -d "$WORK/logpipe.XXXX")
   seq 1 5000 | "$FLK_SRC/libexec/flk-logpipe" "$d/console.log" 10000
