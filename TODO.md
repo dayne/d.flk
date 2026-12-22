@@ -48,7 +48,7 @@ workflow in its header), and the app's owner confirms. Last checked
 | spaceengineers #6 | A backup's size follows every block the volume ever wrote, not what it holds (no discard, so no `fstrim`) | three parts (plan agreed with Dayne 2026-12-21); 1 and 3 are on main and in 0.12.0 (2026-12-21); spaceengineers confirmed the first backup on nexus the same day (paused 0.1s, 2.34GB where the one before was 4.98GB; none with players on yet). 1: the backup's check frees unused blocks in the copy (fa1bb75). 3: with the volume on XFS/btrfs and the backups elsewhere, the machine waits only for a reflink beside the volume (a1ed5c6; tried on nexus 2026-12-21 with `flkt-bksize`, btrfs to XFS, 2GB, pause mode: paused 1.7s with 0.11.1, 0.0s with the branch, 7.0s in all; after deleting 1.5GB in the machine the backup took 0.5GB, not 2.1GB; the trial is destroyed). 2: discard passed to the volume's image: `[[mounts]] discard = true`, `flk volumes trim`, and a trim before each backup of a running machine; in 6b8cfd2, flk 0.13.0 (2026-12-21); tried on mud with `flkt-discard` (Firecracker 1.18.0 takes the drive, a trim took an image from 1266MB to 66MB, suspend and resume work) and on nexus with `flkt-trim` (btrfs volume, backups on XFS: an image went 2067MB to 567MB, a pause backup trimmed in 0.07s and paused 0.0s); spaceengineers closed #6 on 2026-12-21 and is not turning discard on for `sedata` now (the gain is at most 2.8GB of host disk; it would try it on an empty server first), so no real app uses it yet. Beside flk: moving `sedata` onto the backups' XFS was proposed (`nexus:nexus.bm/nexus-mud.relay.md` #6); Dayne, 2026-12-21: that is for the Space Engineers and mud host sessions to coordinate, not for flk's developer |
 | spaceengineers #5 | `flk files cp` from the desk reads SRC on the peer | in 3a7e60c, flk 0.16.0 (2026-12-22): the side that isn't VOL:PATH is on the host the command is typed at, both ways, as a tar stream over the ssh (hidden `files receive` / `files send` on the peer; part of R4); tested with the fake peer (09-remote) and tried against nexus with `flkt-xfer` (no machine; a directory with a 30MB file in 0.9s, back out identical, the errors; the trial is destroyed) |
 | spaceengineers #8 | `flk logs -f` stays on a destroyed machine's console; the app's new machine is never followed | in 3a7e60c, flk 0.16.0 (2026-12-22): the follower is flk's own (no `tail -F`), lists the app's machines every second, takes up a new one from its first line and drops a destroyed one; `--boot -f` too; exit 1 when the app (or with `-i` the machine) is gone. gamebus's follower of nexus gets it when nexus has it; it will see one `==> FILE <==` line at a replacement |
-| spaceengineers #7 | `flk exec -- CMD -h ...` from the desk: "app not found" | open, not planned yet; fourth, worked around with `sh -c`; cause not found yet |
+| spaceengineers #7 | `flk exec -- CMD -h ...` from the desk: "app not found" | fixed 2026-12-22, on main, not in a release yet. Cause: the peer dispatch looked for `-h`/`--help` (answered on this host) and `--all`/`--host` in the whole command line, the command's own options included; it now reads only flk's words (before `--`, and for exec before the command). Tests in 09-remote and 48-remote |
 | spaceengineers #4 | A directory sent before it was in `.flkignore` stays on the peer, with no flk way to remove it | open, not planned yet; last (cleared by hand 2026-12-12; no flk command lists the peer's `src/APP`) |
 | spaceengineers #11 | `volumes backup --if-changed` with no volume named backs up the app's idle, unattached volumes too whenever the running one has changed (its two kept volumes got 34 identical backups, 168GB of nexus's backup dir) | cause read 2026-12-21: `backup_skipped?` is all volumes or none, by design ("one run stops the machine once"); fixed in 7c78827, flk 0.12.1 (2026-12-21): each volume is judged by itself, an idle one (no machine, image not written since its newest good backup) is skipped while the others are backed up, and the `changed` hook is asked about the others only. on nexus its timer names `sedata`, so the per-volume skip is not shown on a real app; its hourly runs skip again since it fixed its hook's PATH (2026-12-21) |
 | spaceengineers #9 | The image `volumes restore` keeps aside (`VOLUME.ext4.before-restore-TIME`) can't be listed or deleted from the desk | in 7e05bcf, flk 0.14.0 (2026-12-21): `volumes list` and `flk disk --json` show them (`restore_leftovers`), `flk volumes restore NAME --discard-previous` deletes them and restores nothing |
@@ -120,6 +120,14 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+Checked 2026-12-22 against lazyflk's code (`~/d.lazyflk` at f241cc0, its
+0.11.0): it reads every entry ticked below (it took them from this
+list and `CHANGELOG.md`; its own "From flk" notes stop at 2026-11-24).
+Still open: sprint 7's items 5 and 6 (not built in flk), and "Apps on
+another host" (it uses no `flk peers` or `-H` yet; one view of both
+hosts is R5). flk 0.16.0 and the exec fix after it are in its `TODO.md`
+("From flk 0.16.0", 2026-12-22).
+
 - [x] **Reported by lazyflk, 2026-12-22 (its sprint 11; a bug, small).**
   A restore leftover's `at` was off by the host's UTC offset. Seen on mud
   (UTC-9) with flk 0.15.0 on `flkt-lazyflk-s11` (since destroyed): the
@@ -177,7 +185,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   6. Maybe, only if lazyflk's Backups tab proves slow: every app's
      backups in one call (`flk volumes backups --all --json`). It makes
      one call per app today.
-- [ ] **Machine snapshots (flk 0.11.0, 2026-12-09).** To
+- [x] **Machine snapshots (flk 0.11.0, 2026-12-09).** To
   tell lazyflk, gamebus and flkforge: a machine's `state` (and
   `desired_state`) can be `suspended`: no process, a snapshot to go on
   from. `machine list/status --json` and `context --json` machines have
@@ -189,20 +197,20 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   the end of a backup's pause, which has no `from`), or
   `machine.resume_failed`. gamebus: a suspend is "offline", a resumed
   from a snapshot is "online" without a boot.
-- [ ] **A line between history and live in `events --follow --json`
+- [x] **A line between history and live in `events --follow --json`
   (on main e589365, 2026-12-07; asked by gamebus #7).** To
   tell lazyflk: its follower (`events --all --json --follow`) now gets
   one line `{ "at", "type": "follow.live" }` after the backlog. It has
   no `app` or `machine` and is no event: skip it, or draw it as the
   "live from here" rule. Until then it shows as one odd row per start.
-- [ ] **Backups kept by day and week (on main, 2026-12-07).** Additive, to tell lazyflk: `volumes backups --json`
+- [x] **Backups kept by day and week (on main, 2026-12-07).** Additive, to tell lazyflk: `volumes backups --json`
   rows have `kept_as` (`["last", "daily", "weekly"]`, those that apply;
   empty: pruned at the next backup). New host keys
   (`backup_keep_daily`, `backup_keep_weekly`, `backup_copy_keep_daily`,
   `backup_copy_keep_weekly`: numbers, 0 to 3650) arrive through
   `host_keys`; new flk.toml keys `[flk.backup] keep_daily`,
   `keep_weekly` through the config keys.
-- [ ] **Host keys with types (on main 5e9745d, 2026-12-05;
+- [x] **Host keys with types (on main 5e9745d, 2026-12-05;
   asked by lazyflk).** Additive, to tell lazyflk: `flk help --all
   --json` has `host_keys`: `[{ name, type (string, number, list,
   table), settable, min?, max? }]`, so its host settings form needn't
@@ -212,41 +220,41 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   check` says `changed` is a word or null: `failed`, `recovered`,
   `passed` for an app's check, `problem` or `recovered` for a host row;
   `skipped` is a sentence.
-- [ ] **Deploy hooks of this host (on main 14d3109,
+- [x] **Deploy hooks of this host (on main 14d3109,
   2026-12-05).** Additive, to tell lazyflk: `flk config show` has
   `local_before` and `local_after` beside `preflight`; `flk deploy
   --no-local-hooks`. A deploy lazyflk starts runs them on the host
   lazyflk runs on.
-- [ ] **Fields on events (on main 4d0e0dd, 2026-12-05).**
+- [x] **Fields on events (on main 4d0e0dd, 2026-12-05).**
   Additive, to tell lazyflk: in `flk events --json`, `machine.stopped`
   and the start-side events have `reason` (`stop`, `deploy`, `backup`,
   `rollback`, `host`...: a stop inside a deploy or backup can be shown
   as planned), and the backup events have their facts as keys (`volume`,
   `file`, `mode`, `fsck`, `verify`, `secs`, `bytes`, `reason`, `step`,
   `why`, `to`). `flk help --all`, Events.
-- [ ] **Backups that were skipped (on main afb96d6,
+- [x] **Backups that were skipped (on main afb96d6,
   2026-12-05).** Additive, to tell lazyflk: a backup in `volumes backups
   --json` may have `checked_at` and `checked_detail` (a later `backup
   --if-changed` found nothing new since it: show the backup as current
   as of then, not as old); a new event type `backup.skipped`.
-- [ ] **A restore from another app (on main a95f74b,
+- [x] **A restore from another app (on main a95f74b,
   2026-12-04).** Additive, to tell lazyflk: `flk volumes restore NAME
   --from-app APP [--as NEW]`; a volume made that way has
   `restored_from_app` beside `restored_from` in `volumes list --json`.
-- [ ] **The host's setup record and root fixes (on main 6170a95,
+- [x] **The host's setup record and root fixes (on main 6170a95,
   2026-12-05).** Additive, to tell lazyflk: `flk doctor --json` has
   `setup`: `{ user, at, version, checks: { ufw, firewalld, docker,
   sudoers: { status, detail } } }` or null, and each entry of `checks`
   has `needs_root` (the fix is root's: for a user without sudo, an
   admin's). Hints for root fixes now read `sudo /path/setup-host.sh
   --user NAME`, or "ask an admin to run: ..." without sudo.
-- [ ] **`before_roll` and interrupted rolls (on main 94cf7b5,
+- [x] **`before_roll` and interrupted rolls (on main 94cf7b5,
   2026-12-02).** Additive, to tell lazyflk: `flk config show` has
   `before_roll` beside `preflight`; `flk deploy --no-before-roll`; a
   `deploy.failed` event whose detail starts "before_roll failed" (no
   machine was touched) or "interrupted during the roll" (machines left
   where they were).
-- [ ] **Host memory (on main 92c1bdc, 2026-12-02).** Additive, to
+- [x] **Host memory (on main 92c1bdc, 2026-12-02).** Additive, to
   tell lazyflk: `flk doctor --json` has `memory`: `{ total_mb,
   available_mb, machines_mb, running_mb }`, and a `memory` check (always
   `pass`) whose label says the same. With `-H HOST` it is that host's.
@@ -260,7 +268,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   --all -f --json` is nexus's stream (a follower cut off here stops
   there).
 
-- [ ] **Health while running** (flk, 2026-11-20, on main since a4654bc;
+- [x] **Health while running** (flk, 2026-11-20, on main since a4654bc;
   lazyflk's planned "Health while running"). New and additive:
   - `flk status --json` and `flk machine list --json`: every machine has
     `checks: { NAME: { type, interval, ok, at, since, detail } }`, one
@@ -279,7 +287,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
     note comes with the host checks (`flk doctor --json` has the same
     label, and `services` lists `flk-check.timer` and
     `flk-check.service`).
-- [ ] **Host checks while the host runs** (flk, 2026-11-22, main
+- [x] **Host checks while the host runs** (flk, 2026-11-22, main
   `8db719c`; nothing asked yet). New and additive:
   - Events `host.problem` and `host.recovered` on `flk events --all`
     (`-f --json` too): a host check began to warn or fail, or passes
@@ -299,7 +307,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
     `type: "disk"` like any other; `flk check --json` rows have `what`
     such as `disk /data under 90%`, and a failing one's `detail` says
     how full.
-- [ ] **`flk logs --boot`** (flk, 2026-11-20, on main since 2f5f00f;
+- [x] **`flk logs --boot`** (flk, 2026-11-20, on main since 2f5f00f;
   nothing asked yet). New and additive: `flk logs [-i ID] --boot [-n N]
   [--no-tail|-f]` prints a machine's log from its latest `--- flk:
   booting ID (release vN) at TIME ---` line on, across the rotation;
@@ -308,14 +316,14 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   start is older than both log files, flk prints what's kept, with a
   note on stderr. lazyflk's log viewer could open at the boot, or offer
   "this boot" next to the last lines.
-- [ ] **`[flk] log_max_mb`** (flk, 2026-11-21, on main since 53483cd;
+- [x] **`[flk] log_max_mb`** (flk, 2026-11-21, on main since 53483cd;
   nothing asked, nothing to do). A new flk.toml key: the app's own size
   limit for `console.log`. Additive: `config show --json` has
   `machine_config.log_max_mb` and `machine status ID` has
   `config.log_max_mb` (a number, or null for the host's limit). The log
   files and `flk logs` are as before; a machine can now keep more than
   20MB of log, so read it through `flk logs`, not whole into memory.
-- [ ] **The guest kernel, recorded** (flk, 2026-11-22, main
+- [x] **The guest kernel, recorded** (flk, 2026-11-22, main
   `ce7cf79`; nothing asked yet). Additive: `kernel: { version,
   sha256 }` on each machine in `flk status --json` and `flk machine list
   --json` (its latest boot; null before flk recorded it) and on each
@@ -325,7 +333,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   context --json` (the host's, what machines boot from now on). lazyflk
   could mark a running machine whose `kernel.sha256` isn't the host's
   ("boots a newer kernel at its next start").
-- [ ] **Mounted directories** (flk, 2026-11-17, on main since ed47eab;
+- [x] **Mounted directories** (flk, 2026-11-17, on main since ed47eab;
   nothing asked yet). New and additive: `flk ssh mount PATH DIR [--user
   U] [--read-only]`, `flk ssh unmount DIR|--all [--force]`, `flk ssh
   mounts --json` (`[{ app, machine, user, path, dir, read_only, state }]`,
@@ -334,7 +342,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   lazyflk could list an app's mounts and offer unmount. Handed over
   (2026-11-17): a note is in lazyflk's `TODO.md` ("From flk ed47eab");
   its session wasn't running, so nothing was sent.
-- [ ] **Host settings from the CLI** (flk, 2026-10-15; nothing asked yet).
+- [x] **Host settings from the CLI** (flk, 2026-10-15; nothing asked yet).
   New and additive: `flk config set KEY=VALUE...` writes
   `~/.config/flk/host.toml` (keys checked; bind/address validated before
   the file is replaced), and `flk config show --host` prints
@@ -344,7 +352,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
   Handed over: a note is in lazyflk's `TODO.md` ("From flk 21ffec9 and
   7cb3ddb"); close this when lazyflk has it.
 
-- [ ] **Root disk size and `flk machine extend`** (flk, 2026-11-11;
+- [x] **Root disk size and `flk machine extend`** (flk, 2026-11-11;
   nothing asked yet). New and additive: machines in `machine list --json`,
   `status --json` and `context --json` have `root_disk_mb` (the size of
   `/`, null when the disk file is missing), and
