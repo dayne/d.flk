@@ -257,6 +257,7 @@ echo "\$*" >>"$bin/calls"
 case "\$*" in
   "images --format {{.Tag}} $gone") printf 'v1\nv2\n' ;;
   "images --format {{.Repository}}") echo "$gone" ;;
+  "images --format {{.Repository}} {{.Tag}}") printf '%s v1\n%s v2\n' "$gone" "$gone" ;;
   "images -q --filter dangling=true") echo abc123 ;;
   "images -q --filter dangling=true --filter label=flk.app=flkt-old") printf 'd1\nd2\n' ;;
   "image inspect"*) echo '[{"Id":"sha256:abc123","Size":5368709120,"RootFS":{"Layers":["sha256:l1"]}}]' ;;
@@ -310,4 +311,28 @@ test_image_user_switch() {
   done
   assert_eq 'setpriv="setpriv" chroot="chroot" busybox="none" busybox+agent="agent" static="agent" root=nil ' \
     "$got" "ImageReport.switch"
+}
+
+# flk doctor every few minutes was a CPU blip on mud: `podman info` (0.6s)
+# is asked once and its answer kept until podman or a registries file
+# changes; destroyed apps' images come from one listing.
+test_doctor_asks_podman_little() {
+  local d="$WORK/fakepodman-$RUN_ID" got; mkdir -p "$d/home"
+  cat >"$d/podman" <<SH
+#!/bin/sh
+echo "\$1" >>"$d/calls"
+case \$1 in
+  info) cat "$d/registries" ;;
+  images) printf 'flk.local/flkt-gone-a v1\nflk.local/flkt-gone-a v2\nflk.local/flkt-gone-b build\ndocker.io/library/alpine 3.20\n' ;;
+esac
+SH
+  chmod +x "$d/podman"; echo '{"search":["docker.io"]}' >"$d/registries"; echo x >"$d/conf"
+  ask() { FLK_HOME="$d/home" FLK_ENGINE="$d/podman" CONTAINERS_REGISTRIES_CONF="$d/conf" ruby -I"$FLK_SRC/lib" -rflk -e "$1"; }
+  got=$(ask 'puts [Flk::Image.short_names_resolve?, Flk::Image.short_names_resolve?, Flk::Image.orphan_repos.join(",")].join(" ")')
+  assert_eq "true true flkt-gone-a" "$got"
+  assert_eq "true" "$(ask 'puts Flk::Image.short_names_resolve?')" "from the kept answer"
+  assert_eq "1 1" "$(grep -c info "$d/calls") $(grep -c images "$d/calls")" "podman info once, one image listing"
+  echo '{"search":[]}' >"$d/registries"; echo changed-and-longer >"$d/conf"
+  assert_eq "false" "$(ask 'puts Flk::Image.short_names_resolve?')" "asked again when a registries file changed"
+  assert_eq 2 "$(grep -c info "$d/calls")"
 }

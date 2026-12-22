@@ -311,10 +311,12 @@ module Flk
     def boot_unit_mount_dirs = boot_unit_prop("RequiresMountsFor")
 
     def boot_unit_prop(name, unit = "flk-machines.service")
-      out, st = Open3.capture2("systemctl", "show", "-p", name, "--value", unit, err: File::NULL)
-      st.success? ? out.split : []
-    rescue SystemCallError
-      []
+      (@boot_unit_props ||= {})[[name, unit]] ||= begin # asked once per mount dir in one doctor run
+        out, st = Open3.capture2("systemctl", "show", "-p", name, "--value", unit, err: File::NULL)
+        st.success? ? out.split : []
+      rescue SystemCallError
+        []
+      end
     end
 
     # Why the boot service could start or stop machines without dir's disk,

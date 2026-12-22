@@ -26,6 +26,17 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Fixed:
+
+- `flk doctor` (and so `flk context` with host checks, and the check
+  timer's host checks) takes about a quarter of the CPU time: 0.34s
+  where it took 1.4s on mud (asked by mud's host session; a doctor
+  every 5 minutes was a blip the game machines felt). `podman info` is
+  asked once and its answer kept in the state dir (`short-names.json`)
+  until podman or a registries file changes; destroyed apps' images
+  come from one `podman images` call, not one per app; the boot unit
+  is asked once. The output is unchanged.
+
 ## 0.18.0 (2026-12-22)
 
 Added:

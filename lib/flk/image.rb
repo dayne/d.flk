@@ -18,11 +18,34 @@ module Flk
 
     # Can podman resolve `FROM ruby:3.3`? Ubuntu/Debian ship no search
     # registries, so only aliased names (alpine, debian...) work there.
+    # `podman info` is slow (0.6s on Ubuntu: it asks dpkg which package
+    # owns each of its helpers), and flk doctor runs every few minutes on
+    # some hosts, so the answer is kept until podman or a registries file
+    # changes.
     def short_names_resolve?
+      key = registries_key
+      file = File.join(ROOT, "short-names.json")
+      kept = (Util.read_json(file, {}) rescue {})
+      return kept["resolves"] if key && kept.is_a?(Hash) && kept["key"] == key && [true, false].include?(kept["resolves"])
       out, st = Open3.capture2e(engine, "info", "--format", "{{json .Registries}}")
-      st.success? && Array(JSON.parse(out)["search"]).any?
+      return false unless st.success?
+      resolves = Array(JSON.parse(out)["search"]).any?
+      (Util.write_json(file, { "key" => key, "resolves" => resolves }) if key) rescue nil
+      resolves
     rescue JSON::ParserError, SystemCallError
       false
+    end
+
+    # What the answer above depends on: the engine and every registries
+    # file podman reads, each with its size and time. nil: don't keep it.
+    def registries_key
+      conf = ENV["CONTAINERS_REGISTRIES_CONF"].to_s
+      home = File.join(ENV["XDG_CONFIG_HOME"] || File.join(Dir.home, ".config"), "containers")
+      files = [Util.which(engine) || engine, *(conf.empty? ? [] : [conf])] +
+              ["/etc/containers", "/usr/share/containers", home].flat_map { [File.join(_1, "registries.conf"), *Dir.glob(File.join(_1, "registries.conf.d", "*")).sort] }
+      files.map { |f| (st = File.stat(f) rescue nil) ? "#{f}:#{st.size}:#{st.mtime.to_f}" : "#{f}:-" }.join("|")
+    rescue Error, SystemCallError
+      nil
     end
 
     # A build step that failed: what the build itself said (its error lines,
@@ -481,11 +504,14 @@ module Flk
     end
 
     def orphan_repos
-      out, st = Open3.capture2e(engine, "images", "--format", "{{.Repository}}")
+      # one listing for all of it: a podman call costs 0.1s, and this runs in every flk doctor
+      out, st = Open3.capture2e(engine, "images", "--format", "{{.Repository}} {{.Tag}}")
       return [] unless st.success?
-      out.split.filter_map { _1.delete_prefix("flk.local/") if _1.start_with?("flk.local/") }.uniq
-         .reject { App::NAME_RE.match?(_1) && App.new(_1).exists? }
-         .select { tags(_1).any? } # a flk build's :build tag alone isn't a destroyed app's
+      tags = Hash.new { |h, k| h[k] = [] }
+      out.each_line { |l| (r, t = l.split) && r.start_with?("flk.local/") && tags[r.delete_prefix("flk.local/")] << t.to_s }
+      tags.reject { |name, _| App::NAME_RE.match?(name) && App.new(name).exists? }
+          .select { |_, ts| ts.grep(/\Av\d+\z/).any? } # a flk build's :build tag alone isn't a destroyed app's
+          .keys
     rescue Error, SystemCallError
       []
     end
