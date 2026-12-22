@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.18.0 (2026-12-22)
+
 Added:
 
 - A host setting, `memory_reserve_mb`: memory kept for the host itself,
