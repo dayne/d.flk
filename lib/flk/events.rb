@@ -27,6 +27,8 @@ module Flk
       "check.recovered" => "a health check that was failing passes again (flk check)",
       "host.problem" => "a host check (what flk doctor checks) began to warn or fail (flk check --host, flk-check.timer); app is null",
       "host.recovered" => "a host check that warned or failed passes again; app is null",
+      "host.started" => "a unit of flk ran flk resume (boot: true at a boot of the host, false at a restart of flk's units; booted_at, machines); app is null",
+      "host.stopping" => "a unit of flk ran flk stop-all (shutdown: true when the host is shutting down, false when only flk's units stop; machines); app is null",
       "deploy.started" => "a deploy or rollback began rolling a release",
       "deploy.succeeded" => "every machine is on the new release",
       "deploy.failed" => "a deploy or rollback stopped (detail: why)",

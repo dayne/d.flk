@@ -50,9 +50,62 @@ module Flk
     # shutdown and boot (systemd sets INVOCATION_ID), people by hand.
     def host_or(by_hand) = ENV["INVOCATION_ID"].to_s.empty? ? by_hand : "host"
 
+    def host_booted_at
+      t = File.read("/proc/stat")[/^btime (\d+)/, 1]
+      t && Time.at(t.to_i).utc.iso8601
+    rescue SystemCallError
+      nil
+    end
+    
+    # What flk's units last did, and under which boot of the host (the
+    # kernel's boot id, new at every boot): STATE/host-boot.json. Yields
+    # the record before this run (nil: none yet) and stores what the block
+    # returns merged over it. nil when the boot id can't be read.
+    BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
+    def host_record(state)
+      id = File.read(ENV["FLK_BOOT_ID_FILE"] || BOOT_ID_FILE).strip
+      return nil if id.empty?
+      FileUtils.mkdir_p(ROOT)
+      File.open(File.join(ROOT, "host-boot.json"), File::RDWR | File::CREAT, 0o644) do |io|
+        io.flock(File::LOCK_EX)
+        was = (JSON.parse(io.read) rescue nil)
+        was = nil unless was.is_a?(Hash)
+        io.rewind
+        io.truncate(0)
+        io.write(JSON.generate("boot_id" => id, "state" => state, "at" => Util.now))
+        yield was, id
+      end
+    rescue SystemCallError
+      nil
+    end
+    
+    # host.started, when a unit runs flk resume: a boot of the host is the
+    # first one under a new boot id. A unit's stop-all records the id too,
+    # so only a host that never ran either under this flk can't tell
+    # (boot is left out then).
+    def host_started(machines)
+      return if ENV["INVOCATION_ID"].to_s.empty? || @app_name
+      boot = host_record("started") { |was, id| was && was["boot_id"] != id }
+      Events.emit("host.started", detail: { true => "the host booted", false => "flk's units were restarted" }[boot] || "flk's units started",
+                  fields: { "boot" => boot, "booted_at" => host_booted_at, "machines" => machines })
+    end
+    
+    # host.stopping, when a unit runs flk stop-all: once per stop (two of
+    # flk's units run stop-all at a shutdown).
+    def host_stopping(machines)
+      return if ENV["INVOCATION_ID"].to_s.empty? || @app_name
+      again = host_record("stopping") { |was, id| was && was["boot_id"] == id && was["state"] == "stopping" }
+      return if again
+      out, = Open3.capture2e("timeout", "5", "systemctl", "is-system-running") rescue nil
+      down = out.nil? ? nil : out.strip == "stopping"
+      Events.emit("host.stopping", detail: { true => "the host is shutting down", false => "flk's units are being stopped" }[down] || "flk's units are stopping",
+                  fields: { "shutdown" => down, "machines" => machines })
+    end
+    
     def cmd_resume(_args, _o)
       todo = lifecycle_machines.select { _1.desired_state == "started" && !_1.running? }
       VM.ensure_server
+      host_started(todo.size)
       return puts("Nothing to resume") if todo.empty?
       puts "==> Resuming #{todo.size} machine#{'s' if todo.size > 1}"
       failed = todo.reject do |m|
@@ -81,6 +134,7 @@ module Flk
     # that can't be done: going down must not fail on it.
     def cmd_stop_all(_args, o)
       todo = lifecycle_machines.select(&:running?)
+      host_stopping(todo.size)
       return puts("Nothing running") if todo.empty?
       puts "==> Stopping #{todo.size} machine#{'s' if todo.size > 1} (flk resume brings them back)"
       todo.map do |m|

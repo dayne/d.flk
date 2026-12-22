@@ -26,6 +26,21 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- A boot of the host can be told from a restart of flk's units (asked
+  by lazyflk). Two new events, both with `app` null: `host.started`
+  when a unit runs `flk resume`, with `boot` (`true` at a boot, `false`
+  at a restart of the units), `booted_at` and `machines`; and
+  `host.stopping` when a unit runs `flk stop-all`, with `shutdown`
+  (`true` when the host is going down) and `machines`. The machine
+  events after them keep `reason: "host"`. A resume or stop-all by hand
+  sends neither. No change to the units: nothing to run on the host.
+  The first `host.started` on a host has no `boot`, because flk had no
+  record to compare with yet.
+- `host.booted_at` in `flk context --json` and `flk context --all
+  --json` (also with `--no-host`): when the host booted.
+
 ## 0.14.0 (2026-12-21)
 
 Disk space you can see and free (asked by nexus's agent, lazyflk and

@@ -117,6 +117,28 @@ test_reason_is_kept_per_thread() {
   assert_eq "inner=backup later=stop m0=stop-all m1=stop-all m2=stop-all outer=deploy" "$got" "reasons"
 }
 
+# lazyflk sprint 10: a boot of the host apart from a restart of flk's
+# units. The boot id and systemctl are faked; nothing is stopped.
+test_host_events_tell_a_boot_from_a_unit_restart() {
+  local hh="$WORK/host-home-$RUN_ID"; mkdir -p "$hh/bin"
+  printf '#!/bin/sh\ncat "%s/sys" 2>/dev/null\n' "$hh" >"$hh/bin/systemctl"; chmod +x "$hh/bin/systemctl"
+  unit() { FLK_HOME="$hh" FLK_BOOT_ID_FILE="$hh/boot" INVOCATION_ID=flkt PATH="$hh/bin:$PATH" "$FLK_BIN" "$@" >/dev/null; }
+  echo boot-1 >"$hh/boot"; echo running >"$hh/sys"
+  unit resume || fail "resume failed"          # no record yet: can't tell
+  unit stop-all; unit resume                   # a restart of the units
+  echo stopping >"$hh/sys"; unit stop-all; unit stop-all   # a shutdown: two units, one event
+  echo boot-2 >"$hh/boot"; echo starting >"$hh/sys"; unit resume   # the boot after it
+  FLK_HOME="$hh" FLK_BOOT_ID_FILE="$hh/boot" "$FLK_BIN" resume >/dev/null   # by hand: no event
+  FLK_HOME="$hh" FLK_BOOT_ID_FILE="$hh/boot" "$FLK_BIN" stop-all >/dev/null
+  local got; got=$(FLK_HOME="$hh" "$FLK_BIN" events --all --json | ruby -rjson -e '
+    puts $stdin.each_line.map { e = JSON.parse(_1)
+      raise "app" unless e["app"].nil? && e.key?("app")
+      raise "booted_at" if e["type"] == "host.started" && e["booted_at"] !~ /\A\d{4}-\d\d-\d\dT[\d:]+Z\z/
+      "#{e["type"].sub("host.", "")}=#{(e.key?("boot") ? e["boot"] : e["shutdown"]).inspect}" }.join(" ")')
+  rm -rf "$hh"
+  assert_eq "started=nil stopping=false started=false stopping=true started=true" "$got" "host events"
+}
+
 # last: it adds to the log the tests above count
 test_detail_is_one_line() {
   mkdir -p "$EH"
