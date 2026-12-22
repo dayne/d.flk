@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.15.0 (2026-12-21)
+
 Added:
 
 - A boot of the host can be told from a restart of flk's units (asked
