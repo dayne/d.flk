@@ -120,6 +120,17 @@ JSON field is additive: lazyflk ignores unknown fields and treats missing
 ones as "not supported by this flk", so nothing existing may change
 shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 
+- [x] **Reported by lazyflk, 2026-12-22 (its sprint 11; a bug, small).**
+  A restore leftover's `at` was off by the host's UTC offset. Seen on mud
+  (UTC-9) with flk 0.15.0 on `flkt-lazyflk-s11` (since destroyed): the
+  file `world...ext4.before-restore-20261222T195122Z` came back in
+  `volumes list --json` as `"at": "2026-12-23T04:51:22Z"`, and
+  `volumes restore world --discard-previous` printed "kept since -1d
+  ago". Cause: `restore_leftovers` (`lib/flk/cli/host.rb`) read the
+  `Z` as text and the time as local. Fixed 2026-12-22 on branch
+  `files-across-logs-follow` (the name's time is read with its zone;
+  test in 26-backup-tools), not merged. lazyflk's fixture
+  `volumes-flkt-lazyflk-s11.json` has the wrong time as flk gave it.
 - [x] **Asked by lazyflk, 2026-12-21 (its sprint 10: what came back
   after a reboot; lazyflk `TODO.md`).** In 069825a, flk 0.15.0 (2026-12-21), both
   ways it offered:

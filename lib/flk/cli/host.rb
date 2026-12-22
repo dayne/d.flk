@@ -378,7 +378,7 @@ module Flk
     def restore_leftovers(v)
       Dir.glob("#{v['path']}.before-restore-*").filter_map do |f|
         t = f[/\.before-restore-(\d{8}T\d{6}Z)\z/, 1] or next
-        { "path" => f, "bytes" => Backup.used_bytes(f), "at" => (Time.strptime(t, "%Y%m%dT%H%M%SZ").utc.iso8601 rescue nil) }
+        { "path" => f, "bytes" => Backup.used_bytes(f), "at" => (Backup.stamp_time(t).utc.iso8601 rescue nil) }
       end.sort_by { _1["path"] }.reverse
     rescue SystemCallError
       []

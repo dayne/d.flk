@@ -47,6 +47,10 @@ Fixed:
   after an empty line and a `==> FILE <==` line, as tail prints between
   files; an app with several machines had those already. A follower on
   another host gets this when that host is updated.
+- A restore leftover's `at` (`volumes list --json`, `flk disk --json`)
+  is the time in the file's name. On a host not on UTC it was off by
+  the host's offset, and `volumes restore NAME --discard-previous`
+  could say "kept since -1d ago" (reported by lazyflk).
 
 ## 0.15.0 (2026-12-21)
 
