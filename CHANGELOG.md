@@ -26,6 +26,13 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Fixed:
+
+- `flk exec -- CMD -h ...` for an app on another host runs CMD there
+  (spaceengineers #7). The command's own `-h` or `--help` was taken for
+  flk's, which is answered on this host: "app not found". The same for
+  `--all` and `--host` in the command, and without the `--`.
+
 ## 0.16.0 (2026-12-22)
 
 Added:

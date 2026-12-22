@@ -389,6 +389,22 @@ test_peers_as_a_table_and_bad_host_settings() {
   echo 'name = "here"' >"$R/here-host.toml"
 }
 
+# spaceengineers BUGS.flk.md #7: what follows -- (or exec's command) is
+# never read as flk's: `exec -- df -h` was answered here, as --help.
+test_a_commands_own_options_do_not_keep_exec_here() {
+  local out n
+  for cmd in "exec -- df -h /data" "exec df -h /data" "exec -- echo --all" "exec -i x -- echo --host" "exec --user 0 ls --help"; do
+    n=$(wc -l <"$FLK_FAKE_PEERS/calls.log")
+    out=$(here $cmd 2>&1) && fail "exec worked without a machine: $cmd"
+    [[ $out != *"not found"* && $out != Usage* ]] || fail "flk $cmd was answered on this host: $out"
+    assert_eq "$((n + 1))" "$(wc -l <"$FLK_FAKE_PEERS/calls.log")" "flk $cmd went to the peer"
+  done
+  n=$(wc -l <"$FLK_FAKE_PEERS/calls.log")
+  assert_contains "$(here exec --help)" "Usage: flk exec" "flk's own --help is answered here"
+  assert_contains "$(here exec -i x -h)" "Usage: flk exec"
+  assert_eq "$n" "$(wc -l <"$FLK_FAKE_PEERS/calls.log")" "help never leaves this host"
+}
+
 # spaceengineers BUGS.flk.md #5: the side of `files cp` that isn't VOL:PATH
 # is on the host the command is typed at.
 test_files_cp_takes_its_local_side_from_this_host() {

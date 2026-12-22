@@ -71,6 +71,10 @@ test_exec_and_console_reach_the_machine_there() {
   wait_log "up" 30
   assert_eq "piped $RUN_ID" "$(echo "piped $RUN_ID" | here exec --stdin -- cat)" "exec --stdin through the peer"
   assert_eq "" "$(echo unread | here exec -- cat)" "no --stdin: the command's stdin is empty"
+  # spaceengineers BUGS.flk.md #7: the command's own options aren't flk's
+  assert_contains "$(here exec -- df -h / 2>&1)" "Filesystem" "-h after -- is the command's"
+  assert_contains "$(here exec df -h / 2>&1)" "Filesystem" "and after the command's name"
+  assert_eq "--all --host --help" "$(here exec -- echo --all --host --help)" "nor --all, --host, --help"
   local rc=0; here exec -- sh -c 'exit 7' || rc=$?
   assert_eq 7 "$rc" "the command's exit status comes back"
   local out; out=$(here console --send "ping-$RUN_ID" --wait-log "got: ping-$RUN_ID" </dev/null) || fail "console --send through the peer"

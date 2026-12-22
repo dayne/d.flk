@@ -30,9 +30,10 @@ module Flk
     def run_on_peer(argv)
       name = argv.first == "--version" ? "version" : argv.find { !_1.start_with?("-") }
       return nil if name.nil? || NEVER_REMOTE.include?(name)
-      host, explicit = target_host(name, argv)
+      own = own_words(name, argv)
+      host, explicit = target_host(name, own)
       return nil unless host
-      return nil if argv.intersect?(%w[-h --help]) # help is the same everywhere, and is here
+      return nil if own.intersect?(%w[-h --help]) # help is the same everywhere, and is here
       raise Error, "flk #{name} can't be sent to #{host}: #{REMOTE_REFUSED[name]}" if REMOTE_REFUSED[name]
 
       cfg = local_config
@@ -56,7 +57,7 @@ module Flk
         end
         remote_argv = [*(["-a", @app_name] if @app_name), *argv]
         # status, logs... in the app's directory here mean that app there
-        remote_argv = ["-a", app_name, *argv] if !@app_name && app_name && !dir && !host_level?(name, argv)
+        remote_argv = ["-a", app_name, *argv] if !@app_name && app_name && !dir && !host_level?(name, own)
         Peer.run(host, remote_argv, dir: dir, env: env || {}, stdin: WANTS_STDIN.include?(name))
       end
       code = nil
@@ -64,7 +65,7 @@ module Flk
       if hooks_cfg
         # the hooks of the place the deploy is typed at run here, around
         # all of it: before anything is sent, and after it is over there
-        with_local_deploy_hooks(hooks_cfg, hooks_cfg.app, host, skip: argv.include?("--no-local-hooks"),
+        with_local_deploy_hooks(hooks_cfg, hooks_cfg.app, host, skip: own.include?("--no-local-hooks"),
                                                                 release: -> { peer_release(host, hooks_cfg.app) }) { (code = go.call).zero? }
       else
         code = go.call
@@ -142,6 +143,27 @@ module Flk
         raise Error, "#{f}: only files, directories and symlinks can be copied" unless st.file? || st.directory?
         raise Error, "#{f} can't be read by #{Etc.getpwuid.name}: nothing was sent" unless File.readable?(f) && (!st.directory? || File.executable?(f))
       end
+    end
+
+    # The words of argv that are flk's to read: not what follows "--", and
+    # for exec not the command to run or its options (spaceengineers
+    # BUGS.flk.md #7: the -h of `flk exec -- df -h /data` was taken for
+    # --help, which is answered on this host).
+    def own_words(name, argv)
+      own = (i = argv.index("--")) ? argv[0...i] : argv
+      entry = Commands.find(name)
+      at = own.index(name)
+      return own unless entry && entry[:passthrough] && at
+      rest = own.drop(at + 1)
+      begin
+        OptionParser.new do |p|
+          Array(entry[:opts]).each { |o| p.on(*o) }
+          p.on("-h", "--help")
+        end.order!(rest)
+      rescue OptionParser::ParseError
+        return own
+      end
+      own[0...(own.size - rest.size)]
     end
 
     # The app's current release on the peer, or nil (not there yet, or no answer).
