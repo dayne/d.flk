@@ -48,16 +48,130 @@ module Flk
       files = ms.map { _1.path("console.log") }.select { File.exist?(_1) }
       raise Error, "no logs yet" if files.empty?
       follow = o[:follow] || (!o[:no_tail] && $stdout.tty?)
-      return logs_since_boot(files, o[:lines], follow) if o[:boot]
-      exec("tail", "-n", (o[:lines] || 50).to_s, *(follow ? ["-F"] : []), *files)
+      only = o[:instance] && ms.first
+      return logs_since_boot(files, o[:lines], follow, only) if o[:boot]
+      n = o[:lines] || 50
+      exec("tail", "-n", n.to_s, *files) unless follow
+      Signal.trap("PIPE", "SYSTEM_DEFAULT")
+      starts = files.to_h do |log|
+        puts "#{"\n" unless log == files.first}==> #{log} <==" if files.size > 1
+        $stdout.flush
+        File.open(log, "rb") do |f|
+          from = tail_offset(f, f.size, n)
+          f.seek(from)
+          [log, from + IO.copy_stream(f, $stdout)]
+        end
+      end
+      follow_logs(starts, only)
+    end
+
+    # Where the last n lines of f's first `size` bytes begin.
+    def tail_offset(f, size, n)
+      return size if n <= 0
+      pos = size
+      while pos > 0
+        from = [pos - 65_536, 0].max
+        f.seek(from)
+        buf = f.read(pos - from)
+        i = buf.size
+        i -= 1 if pos == size && buf.end_with?("\n") # the last line's own end
+        while i > 0 && (nl = buf.rindex("\n", i - 1))
+          n -= 1
+          return from + nl + 1 if n.zero?
+          i = nl
+        end
+        pos = from
+      end
+      0
+    end
+
+    # flk logs -f: prints what is added to the logs, as tail -F does (a
+    # rotated log is read to its end, then the new one from its start; a
+    # `==> FILE <==` line when the output changes file), and follows the
+    # app's machines too: one made while it runs is taken up from its
+    # first line, one destroyed is dropped (spaceengineers BUGS.flk.md #8:
+    # a follower that outlives a machine). starts: { log => byte to go on
+    # from }. With only (a machine, -i) it ends when that machine is gone;
+    # otherwise when the app is.
+    def follow_logs(starts, only = nil)
+      Signal.trap("PIPE", "SYSTEM_DEFAULT")
+      $stdout.sync = true
+      a = app
+      pos = starts.dup
+      open = {}
+      many = pos.size > 1
+      last = pos.keys.last
+      pump = lambda do |log|
+        f = open[log]
+        unless f
+          f = open[log] = File.open(log, "rb")
+          pos[log] = 0 if pos[log] > f.size # made again, smaller
+          f.sysseek(pos[log])
+        end
+        wrote = false
+        loop do
+          data = f.sysread(65_536)
+          $stdout.write("\n==> #{log} <==\n") if many && last != log
+          last = log
+          $stdout.write(data)
+          pos[log] += data.bytesize
+          wrote = true
+        rescue EOFError
+          break
+        end
+        wrote
+      rescue Errno::ENOENT # between a rotation's mv and the new file
+        false
+      end
+      # the log was moved aside (flk-logpipe) or cut: finish the old one, begin the new
+      turned = lambda do |log|
+        f = open[log] or next false
+        st = File.stat(log)
+        next false if st.ino == f.stat.ino && st.size >= pos[log]
+        pump.call(log) if st.ino != f.stat.ino
+        f.close
+        open.delete(log)
+        pos[log] = 0
+        true
+      rescue Errno::ENOENT
+        false
+      end
+      listed = nil
+      loop do
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        if listed.nil? || now - listed >= 1
+          listed = now
+          logs = begin
+            a.machines.select { only.nil? || _1.id == only.id }.map { _1.path("console.log") }
+          rescue SystemCallError, JSON::ParserError # a machine being destroyed just now
+            pos.keys
+          end
+          (logs - pos.keys).each do |log|
+            next unless File.exist?(log)
+            pos[log] = 0 # a new machine: from its first line
+            many = true
+          end
+          (pos.keys - logs).reject { File.exist?(_1) }.each do |log|
+            pump.call(log) if open[log] # what it still had: the open file keeps it
+            open.delete(log)&.close
+            pos.delete(log)
+          end
+          if only && pos.empty?
+            raise Error, "machine #{only.id} of #{a.name} is gone: nothing left to follow"
+          end
+          raise Error, "app #{a.name} is gone: nothing left to follow" unless a.exists?
+        end
+        busy = pos.keys.map { |log| pump.call(log) | (turned.call(log) && pump.call(log)) }.any?
+        sleep 0.25 unless busy
+      end
     end
 
     BOOT_MARK = "--- flk: booting".freeze # VM.start writes it to console.log
 
     # flk logs --boot: each machine's lines from its latest boot marker on,
-    # all of them or the last n. Then tail takes over to follow: from the
-    # byte we stopped at for one log, from the end for several.
-    def logs_since_boot(files, n, follow)
+    # all of them or the last n. Then follow_logs goes on from the byte
+    # each one stopped at.
+    def logs_since_boot(files, n, follow, only = nil)
       Signal.trap("PIPE", "SYSTEM_DEFAULT") # `| head` ends it quietly, as it does tail, even where SIGPIPE came ignored
       ends = files.map do |log|
         puts "#{"\n" unless log == files.first}==> #{log} <==" if files.size > 1
@@ -73,8 +187,7 @@ module Flk
         out.close if n # waits for tail
         pos
       end
-      return unless follow
-      exec("tail", *(files.size == 1 ? ["-c", "+#{ends[0] + 1}"] : ["-n", "0"]), "-F", *files)
+      follow_logs(files.zip(ends).to_h, only) if follow
     end
 
     # Where the latest boot's lines are: [[file, offset], ...], oldest first.

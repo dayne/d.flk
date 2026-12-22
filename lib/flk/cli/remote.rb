@@ -23,7 +23,7 @@ module Flk
       "ssh" => "its mounts and sockets are made on the host that runs the machine: run it there"
     }.freeze
     SYNCED = %w[launch deploy build].freeze    # send the app's directory first
-    WANTS_STDIN = %w[secrets exec console].freeze
+    WANTS_STDIN = %w[secrets exec console].freeze # (`files cp` sends a local side itself: files_cp_across)
 
     # Sends the command to the app's host and returns true, or returns nil:
     # the command is for this host. Exits with the peer's status otherwise.
@@ -38,6 +38,15 @@ module Flk
       cfg = local_config
       app_name = @app_name || cfg&.app
       warn "flk: on #{host}#{" ([flk] host in #{File.basename(cfg.path)})" if !explicit && cfg&.host == host}" if $stderr.tty?
+
+      if name == "files" && (code = files_cp_across(host, argv, app_name))
+        if code == Peer::SSH_FAILED
+          warn "#{Util.red('Error:')} flk files cp didn't run: no ssh connection to #{host} (#{[*Peer.ssh, Peer.dest(host)].join(' ')})"
+          warn "Next: flk peers"
+        end
+        exit code unless code.zero?
+        return true
+      end
 
       go = lambda do
         dir = env = nil
@@ -67,6 +76,72 @@ module Flk
       remember_peer_app(name, argv, host, cfg, code)
       exit code unless code.zero?
       true
+    end
+
+    # `flk files cp` for an app on another host: the side that isn't
+    # VOL:PATH is a path here (spaceengineers BUGS.flk.md #5). The files
+    # cross as a tar stream on the ssh that runs the peer's hidden `files
+    # receive` (into the volume) or `files send` (out of it), which do
+    # there what cp does here. Returns the exit status, or nil when the
+    # command isn't such a copy: the peer then answers it as typed.
+    def files_cp_across(host, argv, app_name)
+      rest = argv.drop(argv.index("files") + 1)
+      return nil unless rest.shift == "cp"
+      o = parse_opts(Commands.find("cp", Commands.find("files")[:subs]), rest)
+      return nil unless o && rest.size == 2 && rest.one? { VOL_REF.match?(_1) }
+      raise Error, "no app: pass -a APP or run inside a directory with flk.toml/fly.toml" unless app_name
+      tar = Util.which("tar") or raise Error, "tar is needed to copy files to or from #{host}"
+      to_peer = ["-a", app_name, "files"]
+
+      if VOL_REF.match?(rest[1]) # into the volume
+        raise Error, "--backup is for copying out of a backup" if o[:backup]
+        local = File.expand_path(rest[0])
+        raise Error, "#{rest[0]} doesn't exist (on this host: #{Peer.self_name})" unless File.exist?(local) || File.symlink?(local)
+        sendable!(local)
+        puts "==> Sending #{local} to #{host}"
+        code, packed = Peer.pipe(host, [*to_peer, "receive", rest[1], "--from", "#{Peer.self_name}:#{local}",
+                                        *(["--owner", o[:owner]] if o[:owner])],
+                                 feed: [tar, "-c", "-C", File.dirname(local), "-f", "-", "--", File.basename(local)])
+        if code.zero? && packed > 1
+          raise Error, "tar couldn't read all of #{local} (its messages are above): what reached #{rest[1]} on #{host} " \
+                       "may lack files; correct it and copy again"
+        end
+        return code
+      end
+
+      raise Error, "--owner is for copying into a volume" if o[:owner]
+      dst = rest[1]
+      raise Error, "#{dst}: no such directory" if dst.end_with?("/") && !File.directory?(dst)
+      into = File.directory?(dst) ? File.expand_path(dst) : File.dirname(File.expand_path(dst))
+      raise Error, "#{into}: no such directory" unless File.directory?(into)
+      Dir.mktmpdir(".flk-cp-", into) do |t|
+        code, unpacked = Peer.pipe(host, [*to_peer, "send", rest[0], *(["--backup", o[:backup]] if o[:backup]), *(["--to", o[:to]] if o[:to])],
+                                   drain: [tar, "-x", "-C", t, "--no-same-owner", "-f", "-"], quiet: true)
+        return code unless code.zero?
+        got = Dir.children(t)
+        raise Error, "what #{host} sent for #{rest[0]} couldn't be unpacked in #{into}" unless unpacked.zero? && got.size == 1
+        src = File.join(t, got.first)
+        local = File.directory?(dst) ? File.join(into, got.first) : File.expand_path(dst)
+        if File.directory?(src) && !File.symlink?(src)
+          FileUtils.mkdir_p(local)
+          Dir.children(src).each { FileUtils.mv(File.join(src, _1), local) }
+        else
+          File.rename(src, local)
+        end
+        puts "Copied #{rest[0]} on #{host} to #{local}"
+      end
+      0
+    end
+
+    # What `files cp` can put in a volume, checked before any of it is
+    # sent: files, directories and symlinks that this user can read.
+    def sendable!(local)
+      Find.find(local) do |f|
+        st = File.lstat(f)
+        next if st.symlink?
+        raise Error, "#{f}: only files, directories and symlinks can be copied" unless st.file? || st.directory?
+        raise Error, "#{f} can't be read by #{Etc.getpwuid.name}: nothing was sent" unless File.readable?(f) && (!st.directory? || File.executable?(f))
+      end
     end
 
     # The app's current release on the peer, or nil (not there yet, or no answer).

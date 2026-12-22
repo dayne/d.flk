@@ -137,11 +137,25 @@ hooks and in `host.toml` (`backup_dir`, `backup_copy_to`) are the peer's.
 Hooks must run on the peer's system: keep them to `sh` or bash, and read
 host settings from a file in the repo, never from this host's paths.
 
+## Files into and out of a volume there
+
+`flk files cp` takes its local side from the host it is typed at:
+
+    flk files cp ./world.zip sedata:/import/     # this host's file, into the volume on nexus
+    flk files cp sedata:/Saves ./saves           # out of it, to this host
+    flk files cp sedata:/Saves ./saves --backup latest
+
+The files cross as a tar stream over the same ssh; nothing is left on
+the peer beside the volume. Copying in needs the volume's machine
+stopped, as it does on one host, and is how a stopped machine's volume
+is reached from here. Both hosts need a flk that has this (an older
+peer answers "unknown subcommand 'flk files receive'"). To copy between
+the peer's own filesystem and a volume, run `flk files cp` on the peer.
+
 ## Not yet
 
-- Files across hosts: `flk files cp` with a local side and `flk volumes
-  restore --from FILE` read the peer's filesystem, not this one. Copy the
-  file over first (`scp`), or pipe through `flk exec`.
+- `flk volumes restore --from FILE` reads the peer's filesystem, not
+  this one. Copy the file over first (`scp`).
 - One list of both hosts' apps (`flk apps list` shows this host; `flk -H
   nexus apps list` the other), and events from both in one stream.
 - Moving an app and its volume from one host to another.

@@ -110,6 +110,30 @@ module Flk
       end
     end
 
+    # Run flk on the peer with a command of this host on its stdin (feed:
+    # what it prints goes to the peer's flk) or on its stdout (drain: it
+    # reads what the peer's flk prints). Returns [peer's status, the
+    # command's status]. quiet: the command's own complaints aren't shown
+    # (a drain fed nothing by a peer that already said why).
+    def pipe(name, argv, feed: nil, drain: nil, quiet: false)
+      r, w = IO.pipe
+      line = ssh_argv(name, script(argv))
+      if feed
+        local = spawn(*feed, out: w)
+        pid = spawn(*line, in: r)
+      else
+        pid = spawn(*line, in: File::NULL, out: w)
+        local = spawn(*drain, in: r, **(quiet ? { err: File::NULL } : {}))
+      end
+      r.close
+      w.close
+      code = wait_ssh(pid) { Process.kill("TERM", local) rescue nil }
+      Process.wait(local)
+      [code, $?.exitstatus || 1]
+    ensure
+      [r, w].each { _1.close unless _1.nil? || _1.closed? }
+    end
+
     # The ssh's exit status. When flk is interrupted or killed (TERM, HUP)
     # its ssh goes with it: left alone it would outlive flk and hold the
     # caller's pipe open. The block runs first (closing the peer's stdin

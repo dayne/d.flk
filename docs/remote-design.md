@@ -121,7 +121,11 @@ flk.toml in the checkout.
 
 ### Still open
 
-- R4, files across hosts; R5, one list and one event stream over both.
+- R4, files across hosts: `flk files cp` with a local side is built
+  (2026-12-22, spaceengineers #5: a tar stream over the ssh, to the
+  peer's hidden `files receive` / `files send`); `volumes restore
+  --from` a local file is not. R5, one list and one event stream over
+  both.
 - `flk logs`, `status` and the rest pay one ssh connection each (about
   0.4s to nexus). ssh's own `ControlMaster` in `~/.ssh/config` removes
   most of it; flk doesn't set it up.

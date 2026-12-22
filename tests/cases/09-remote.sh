@@ -389,6 +389,62 @@ test_peers_as_a_table_and_bad_host_settings() {
   echo 'name = "here"' >"$R/here-host.toml"
 }
 
+# spaceengineers BUGS.flk.md #5: the side of `files cp` that isn't VOL:PATH
+# is on the host the command is typed at.
+test_files_cp_takes_its_local_side_from_this_host() {
+  peer -a "$PEER_APP" volumes create xfer --size 1 >/dev/null || fail "volumes create on the peer"
+  local d="$R/xfer" out
+  entry() { here files ls "xfer:$1" --json | ruby -rjson -e 'e = JSON.parse($stdin.read).find { _1["name"] == ARGV[0] }
+    puts e ? "#{e["type"]} #{e["uid"]}:#{e["gid"]} #{e["mode"]}" : "none"' "$2"; }
+  mkdir -p "$d/in/sub dir" "$d/out"
+  echo "from here" >"$d/in/a.txt"; chmod 640 "$d/in/a.txt"
+  echo deep >"$d/in/sub dir/b c.txt"; ln -s a.txt "$d/in/link"
+
+  # in: a directory, with an owner
+  out=$(here files cp "$d/in" xfer:/ --owner 1234:5678 2>&1) || fail "cp in: $out"
+  assert_contains "$out" "==> here:$d/in -> xfer:/in (owner 1234:5678)"
+  assert_contains "$out" "Copied into xfer"
+  assert_eq "from here" "$(here files cat xfer:/in/a.txt)"
+  assert_eq deep "$(here files cat "xfer:/in/sub dir/b c.txt")" "names with spaces"
+  assert_eq "file 1234:5678 0640" "$(entry /in a.txt)" "owner from --owner, mode from the file"
+  assert_eq "symlink 1234:5678 0777" "$(entry /in link)"
+  # in: one file by a relative path from another directory, replacing the one there
+  echo v2 >"$d/in/a.txt"
+  out=$(DIR="$d/in" here -a "$PEER_APP" files cp a.txt xfer:/in/ 2>&1) || fail "cp in, relative: $out"
+  assert_eq v2 "$(here files cat xfer:/in/a.txt)" "replaced"
+  assert_eq "file 1234:5678 0640" "$(entry /in a.txt)" "owner from the directory copied into"
+
+  # out: a directory into a directory, a file under a new name, the whole volume
+  out=$(here files cp xfer:/in "$d/out" 2>&1) || fail "cp out: $out"
+  assert_contains "$out" "Copied xfer:/in on peer1 to $d/out/in"
+  assert_eq deep "$(cat "$d/out/in/sub dir/b c.txt")"
+  assert_eq a.txt "$(readlink "$d/out/in/link")"
+  here files cp xfer:/in/a.txt "$d/out/copy.txt" >/dev/null || fail "cp out, one file"
+  assert_eq "v2 640" "$(cat "$d/out/copy.txt") $(stat -c %a "$d/out/copy.txt")"
+  (DIR="$d/out" here -a "$PEER_APP" files cp xfer:/ . >/dev/null) || fail "cp out, the volume"
+  assert_eq v2 "$(cat "$d/out/xfer/in/a.txt")" "/ comes under the volume's name"
+
+  # what can't work says so, and changes nothing
+  out=$(here files cp "$d/nope" xfer:/ 2>&1) && fail "a missing local file was copied"
+  assert_contains "$out" "doesn't exist (on this host: here)"
+  out=$(here files cp xfer:/nope "$d/out" 2>&1) && fail "a missing path in the volume was copied"
+  assert_contains "$out" "/nope: no such file or directory in the volume"
+  [[ ! -e $d/out/nope ]] || fail "something was written for a failed copy"
+  if (($(id -u) != 0)); then
+    echo hidden >"$d/in/sub dir/secret"; chmod 000 "$d/in/sub dir/secret"
+    out=$(here files cp "$d/in" xfer:/again 2>&1) && fail "an unreadable file was sent"
+    assert_contains "$out" "can't be read"
+    assert_eq none "$(entry / again)" "nothing reached the volume"
+    rm -f "$d/in/sub dir/secret"
+  fi
+  out=$(here files cp "$d/in" "$d/out" 2>&1) && fail "a copy without a volume worked"
+  assert_contains "$out" "one side must be VOL:PATH"
+  # nothing is left behind on either host
+  assert_eq "" "$(find "$d" "$R/peer1-state" \( -name '.flk-cp-*' -o -name '.flk-receive-*' -o -name '.flk-send-*' \))" "leftovers"
+  /usr/sbin/e2fsck -fn "$(peer -a "$PEER_APP" volumes list --json | json_get 0.path)" >/dev/null 2>&1 || fail "the volume isn't clean"
+  peer -a "$PEER_APP" volumes destroy xfer --yes >/dev/null 2>&1 || true
+}
+
 test_destroy_there_forgets_the_app_here() {
   here -H peer1 apps destroy "$PEER_APP" --yes >/dev/null 2>&1 || fail "destroy on the peer"
   assert_eq "{}" "$(tr -d ' \n' <"$HERE_HOME/remote_apps.json")"

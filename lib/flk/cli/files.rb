@@ -85,25 +85,64 @@ module Flk
         raise Error, "--backup is for copying out of a backup" if o[:backup]
         local = File.expand_path(args[0])
         raise Error, "#{args[0]} doesn't exist" unless File.exist?(local) || File.symlink?(local)
-        v, path = dst
-        write_volume(v) do |img|
-          e = VolFS.stat(img, path)
-          target = e&.dir? ? File.join(path, File.basename(local)) : path
-          parent = VolFS.stat!(img, File.dirname(target))
-          raise Error, "#{File.dirname(target)} isn't a directory" unless parent.dir?
-          uid, gid = o[:owner] ? owner_opt(o[:owner]) : [parent.uid, parent.gid]
-          gid ||= uid
-          cmds = []
-          if (t = VolFS.stat(img, target))
-            raise Error, "#{target} is a directory in the volume; rm -r it first to replace it" if t.dir?
-            raise Error, "#{target} exists in the volume and #{args[0]} is a directory" if File.directory?(local)
-            cmds << "rm #{VolFS.q(target)}"
-          end
-          puts "==> #{args[0]} -> #{v['name']}:#{target} (owner #{uid}:#{gid})"
-          cmds + VolFS.import_cmds(local, target, uid, gid)
+        copy_in(local, args[0], *dst, o)
+      end
+    end
+
+    # Puts local (a file, a symlink or a directory tree) at path in volume
+    # v, as cp -r would; shown is what the messages call it.
+    def copy_in(local, shown, v, path, o)
+      write_volume(v) do |img|
+        e = VolFS.stat(img, path)
+        target = e&.dir? ? File.join(path, File.basename(local)) : path
+        parent = VolFS.stat!(img, File.dirname(target))
+        raise Error, "#{File.dirname(target)} isn't a directory" unless parent.dir?
+        uid, gid = o[:owner] ? owner_opt(o[:owner]) : [parent.uid, parent.gid]
+        gid ||= uid
+        cmds = []
+        if (t = VolFS.stat(img, target))
+          raise Error, "#{target} is a directory in the volume; rm -r it first to replace it" if t.dir?
+          raise Error, "#{target} exists in the volume and #{shown} is a directory" if File.directory?(local)
+          cmds << "rm #{VolFS.q(target)}"
         end
-        puts "Copied into #{v['name']}"
-        next_step(v["attached_machine"] ? "flk machine start #{v['attached_machine']}" : "flk files ls #{v['name']}:#{File.dirname(path)}")
+        puts "==> #{shown} -> #{v['name']}:#{target} (owner #{uid}:#{gid})"
+        cmds + VolFS.import_cmds(local, target, uid, gid)
+      end
+      puts "Copied into #{v['name']}"
+      next_step(v["attached_machine"] ? "flk machine start #{v['attached_machine']}" : "flk files ls #{v['name']}:#{File.dirname(path)}")
+    end
+
+    # The far end of `flk files cp LOCAL VOL:PATH` typed on another host
+    # (cli/remote.rb, files_cp_across): the tar stream on stdin holds one
+    # file or directory. It is unpacked beside the volume's image (where a
+    # big volume's disk is; /tmp may be memory) and copied in from there.
+    def files_receive(args, o)
+      v, path = vol_ref!(args[0])
+      if (m = volume_holder(app, v)) # before anything is unpacked
+        raise Error, held_by(m, v)
+      end
+      owner_opt(o[:owner]) if o[:owner]
+      tar = Util.which("tar") or raise Error, "tar is needed to receive files"
+      Dir.mktmpdir(".flk-receive-", File.dirname(v["path"])) do |t|
+        system(tar, "-x", "-C", t, "--no-same-owner", "-f", "-") or raise Error, "the files didn't arrive whole (tar failed): nothing was copied"
+        got = Dir.children(t)
+        raise Error, "expected one file or directory in the stream, got #{got.size}: nothing was copied" unless got.size == 1
+        copy_in(File.join(t, got.first), o[:from] || got.first, v, path, o)
+      end
+    end
+
+    # The far end of `flk files cp VOL:PATH LOCAL` typed on another host:
+    # the file or directory as a tar stream on stdout, under the name cp
+    # gives it (the volume's name for /). Messages go to stderr.
+    def files_send(args, o)
+      v, path = vol_ref!(args[0])
+      img = read_image(v, o)
+      VolFS.stat!(img, path)
+      tar = Util.which("tar") or raise Error, "tar is needed to send files"
+      name = path == "/" ? v["name"] : File.basename(path)
+      Dir.mktmpdir(".flk-send-", [v["path"], img].map { File.dirname(_1) }.find { File.directory?(_1) }) do |t|
+        VolFS.export(img, path, File.join(t, name))
+        system(tar, "-c", "-C", t, "-f", "-", "--", name) or raise Error, "tar failed sending #{v['name']}:#{path}"
       end
     end
 
