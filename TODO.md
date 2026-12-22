@@ -82,12 +82,12 @@ docs/history.md).
   until podman or a registries file changes, one image listing, the
   boot unit asked once: 0.34s, same output. No `--quick` mode: nothing
   is skipped.
-- [ ] **One cheap call for every app's newest backups** (mud's host
+- [x] **One cheap call for every app's newest backups** (mud's host
   session, 2026-12-22; also lazyflk's sprint 7 item 6). Machines are
   already cheap in one call: `flk context --all --json --no-host`
   (0.2s on mud). Backups take `flk volumes backups` once per app
-  (0.17s each); `flk volumes backups --all --json` would be one. Not
-  built; two tools now ask.
+  (0.17s each). Built 2026-12-22 on branch `backups-all`, not merged:
+  `flk volumes backups --all [--latest] --json`, `app` on every row.
 
 - [ ] **The new host setup, once on mud and on nexus** (Dayne):
   `sudo /home/dayne/flk/setup-host.sh --user dayne` on mud and `sudo
@@ -205,7 +205,9 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
      `volumes list --json`; lazyflk shows such volumes dim until then.
   6. Maybe, only if lazyflk's Backups tab proves slow: every app's
      backups in one call (`flk volumes backups --all --json`). It makes
-     one call per app today.
+     one call per app today. Built 2026-12-22 on branch
+     `backups-all` (mud's host session asked too): `--all`, `--latest`,
+     and `app` on every row; to tell lazyflk.
 - [x] **Machine snapshots (flk 0.11.0, 2026-12-09).** To
   tell lazyflk, gamebus and flkforge: a machine's `state` (and
   `desired_state`) can be `suspended`: no process, a snapshot to go on

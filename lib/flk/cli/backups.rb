@@ -349,20 +349,29 @@ module Flk
       raise
     end
 
+    # --all: every app's, in one call (a tool that watches the host needn't
+    # start flk once per app); --latest: each volume's newest only.
     def volumes_backups(args, o)
-      a = app
+      raise Error, "--all and -a don't go together" if o[:all] && @app_name
+      raise Error, "--all lists every app's volumes: it takes no volume names" if o[:all] && args.any?
       root = Backup.root!(o[:to])
-      keep = Backup.keep((config_for(a.name)&.backup rescue nil))
-      rows = backup_volumes(a, args).flat_map do |v|
-        bs = Backup.list(root, a.name, v)
-        as = Backup.kept(bs.map { _1["file"] }, keep, bad: bs.reject { |b| Backup.good?(b) }.map { _1["file"] })
-        bs.map { _1.merge("volume" => v["name"], "kept_as" => as.fetch(_1["file"], [])) }
+      apps = o[:all] ? App.all : [app]
+      tiers = false
+      rows = apps.flat_map do |a|
+        keep = Backup.keep((config_for(a.name)&.backup rescue nil))
+        tiers ||= keep.tiers?
+        (o[:all] ? a.volumes : backup_volumes(a, args)).flat_map do |v|
+          bs = Backup.list(root, a.name, v)
+          as = Backup.kept(bs.map { _1["file"] }, keep, bad: bs.reject { |b| Backup.good?(b) }.map { _1["file"] })
+          bs = bs.first(1) if o[:latest]
+          bs.map { _1.merge("app" => a.name, "volume" => v["name"], "kept_as" => as.fetch(_1["file"], [])) }
+        end
       end
       return puts(JSON.pretty_generate(rows)) if o[:json]
-      return puts("No backups of #{a.name} in #{root}") if rows.empty?
-      kept = keep.tiers? ? ["KEPT AS"] : [] # with only a count, the list's order says it
-      Util.table(%w[VOLUME BACKUP CREATED USED MODE CHECK VERIFIED COPIES] + kept,
-                 rows.map { [_1["volume"], _1["file"], Util.ago(_1["created_at"]) + (_1["checked_at"] ? " (current #{Util.ago(_1['checked_at'])})" : ""), Backup.gb(_1["bytes_used"]),
+      return puts("No backups#{" of #{apps.first.name}" unless o[:all]} in #{root}") if rows.empty?
+      kept = tiers ? ["KEPT AS"] : [] # with only a count, the list's order says it
+      Util.table([*("APP" if o[:all]), *%w[VOLUME BACKUP CREATED USED MODE CHECK VERIFIED COPIES], *kept],
+                 rows.map { [*(_1["app"] if o[:all]), _1["volume"], _1["file"], Util.ago(_1["created_at"]) + (_1["checked_at"] ? " (current #{Util.ago(_1['checked_at'])})" : ""), Backup.gb(_1["bytes_used"]),
                              _1["mode"] || "-", _1["check"] || "-",
                              _1["verified_at"] ? "#{_1['verify']} #{Util.ago(_1['verified_at'])}" : "-",
                              Array(_1["copies"]).reject { |c| c["pruned_at"] }.map { |c| "#{c['ok'] ? '' : 'FAILED '}#{c['to']}" }.join(", ").then { |s| s.empty? ? "-" : s },
