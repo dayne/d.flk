@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.16.1 (2026-12-22)
+
 Fixed:
 
 - `flk exec -- CMD -h ...` for an app on another host runs CMD there
