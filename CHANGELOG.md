@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.18.1 (2026-12-22)
+
 Fixed:
 
 - `flk doctor` (and so `flk context` with host checks, and the check

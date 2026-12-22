@@ -77,8 +77,8 @@ docs/history.md).
   session, 2026-12-22: mud-health ran it every 5 minutes and the game
   machines felt it). Profiled that day: `podman info` 0.63s (it asks
   dpkg about each helper), then one `podman images` per flk.local
-  repository (0.1s each, six of them), ruby and flk 0.15s. Built on
-  branch `doctor-cheaper`, not merged: the `podman info` answer is kept
+  repository (0.1s each, six of them), ruby and flk 0.15s. In ac60d46, flk
+  0.18.1 (2026-12-22): the `podman info` answer is kept
   until podman or a registries file changes, one image listing, the
   boot unit asked once: 0.34s, same output. No `--quick` mode: nothing
   is skipped.
