@@ -87,11 +87,13 @@ module Flk
         summary: "Start every machine that should be running (after a reboot, or after stop-all)",
         notes: ["Should be running: started, restarted, deployed or scaled, and not stopped with `flk machine stop` since. A machine whose app exited counts too.",
                 "flk-machines.service runs it at boot (sudo #{SETUP_HOST}).",
+                "Run by a unit, it sends a host.started event first (boot: true at a boot of the host, false at a restart of flk's units).",
                 "-a APP limits it to one app."] },
       { name: "stop-all", group: "Host",
         opts: [["--suspend", "Suspend every machine that can be, whatever its app's on_host_stop says"]],
         summary: "Gracefully stop every running machine, remembering to resume them",
         notes: ["What the host does at shutdown (flk-machines.service): all machines stop in parallel, each with its kill_timeout, and `flk resume` brings them back.",
+                "Run by a unit, it sends a host.stopping event first (shutdown: true when the host is going down, false when only flk's units stop).",
                 "Machines of an app with [flk] on_host_stop = \"suspend\" are suspended instead (flk machine suspend): their memory " \
                 "goes to disk and flk resume goes on from it, so the app doesn't start again. One that can't be suspended " \
                 "(its release is from before flk 0.11, no room on disk) is stopped the usual way, and the output says why. " \

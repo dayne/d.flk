@@ -408,6 +408,17 @@ left out when it has no value; new keys may be added.
 
 {{EVENT_REASONS}}
 
+- `host.started` and `host.stopping` (`app` is null): flk's units ran
+  `flk resume` or `flk stop-all`, so the machine events that follow
+  with `reason` `host` belong to it. `host.started` has `boot`: `true`
+  at a boot of the host, `false` when only flk's units were restarted
+  (left out the one time flk can't tell: the first start under a flk
+  that has it), `booted_at` (when the host booted; also `host.booted_at`
+  in `flk context --json`) and `machines` (how many it set out to
+  start). `host.stopping` has `shutdown`: `true` when the host is
+  shutting down or rebooting, `false` when only the units stop, and
+  `machines`. It comes once per stop. A resume or stop-all by hand
+  sends neither.
 - `backup.succeeded`: `volume`, `file`, `mode` (`stop`, `live`, `pause`,
   or `offline`: no machine was running), `fsck` (`clean`, `repaired`,
   `errors`, `unchecked`), `verify` (the verify hook's result, when there

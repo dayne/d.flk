@@ -17,6 +17,8 @@ with `--user YOU`; `flk doctor` prints the whole command):
   `flk resume` brings the machines back.
 - `flk-machines.service`: `flk resume` at boot, `flk stop-all` at
   shutdown. Restarting it does the same: stop all, start all.
+  `flk events --all` tells the two apart: `host.started` has `boot`
+  (true at a boot), `host.stopping` has `shutdown`.
 - `flk-check.timer`: every minute, `flk-check.service` runs
   `flk check --all --due`: the health checks that have an `interval` and
   are due, and every 5 minutes the host's own checks (what `flk doctor`

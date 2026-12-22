@@ -253,8 +253,8 @@ test_context_no_host_is_cheap() {
   local fast full
   fast=$(PATH="$bin:$PATH" flk context --all --json --no-host)
   [[ ! -s $bin/calls ]] || fail "--no-host ran: $(cat "$bin/calls")"
-  assert_eq '["address","lan_ip"]' "$(json_get host <<<"$fast" | ruby -rjson -e 'print JSON.generate(JSON.parse($stdin.read).keys.sort)')" \
-    "host is just lan_ip and address"
+  assert_eq '["address","booted_at","lan_ip"]' "$(json_get host <<<"$fast" | ruby -rjson -e 'print JSON.generate(JSON.parse($stdin.read).keys.sort)')" \
+    "host is just lan_ip, address and booted_at (files, no commands)"
   full=$(flk context --all --json)
   # names only: the host's real apps can change state between the two calls
   local names='print JSON.parse($stdin.read)["apps"].map { _1["name"] }.sort.join(" ")'

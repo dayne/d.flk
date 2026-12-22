@@ -52,10 +52,10 @@ module Flk
         "flk" => { "version" => VERSION, "state_dir" => ROOT, "source" => File.dirname(SHARE), "kernel" => host_kernel },
         "mount_dirs" => mount_dirs,
         "host" => if no_host
-                    { "lan_ip" => Net.host_lan_ip, "address" => Net.host_address }
+                    { "lan_ip" => Net.host_lan_ip, "address" => Net.host_address, "booted_at" => host_booted_at }
                   else
                     { "ok" => host.none? { _1["status"] == "fail" }, "problems" => host.reject { _1["status"] == "pass" },
-                      "lan_ip" => Net.host_lan_ip, "address" => Net.host_address, "boot_service" => host.any? { _1["id"] == "boot_service" && _1["status"] == "pass" },
+                      "lan_ip" => Net.host_lan_ip, "address" => Net.host_address, "booted_at" => host_booted_at, "boot_service" => host.any? { _1["id"] == "boot_service" && _1["status"] == "pass" },
                       "services" => services_status }
                   end,
         "apps" => apps, "next_steps" => plain, "next_steps_detail" => detail }
@@ -107,9 +107,9 @@ module Flk
             "flk" => { "version" => VERSION, "state_dir" => ROOT, "source" => File.dirname(SHARE),
                        "reference" => "flk help --all", "kernel" => host_kernel },
             "host" => if no_host
-                        { "lan_ip" => Net.host_lan_ip, "address" => Net.host_address }
+                        { "lan_ip" => Net.host_lan_ip, "address" => Net.host_address, "booted_at" => host_booted_at }
                       else
-                        { "ok" => host.none? { _1["status"] == "fail" }, "problems" => host.reject { _1["status"] == "pass" } }
+                        { "ok" => host.none? { _1["status"] == "fail" }, "problems" => host.reject { _1["status"] == "pass" }, "booted_at" => host_booted_at }
                       end,
             "cwd" => Dir.pwd, "config" => nil, "app" => nil, "other_apps" => [], "next_steps" => [] }
       steps = c["next_steps"]
