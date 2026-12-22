@@ -39,7 +39,12 @@ module Flk
       machine_table(app)
     end
 
-    def machine_start(args, o) = each_ref(pick_ids!("start", args)) { |m| boot(m, "Machine #{m.id} [#{m.name}] started", cold: o[:cold]) }
+    def machine_start(args, o)
+      each_ref(pick_ids!("start", args)) do |m|
+        memory_reserve_note(m.config["memory_mb"].to_i, "machine #{m.id} [#{m.name}] started") unless m.running? || m.desired_state == "started"
+        boot(m, "Machine #{m.id} [#{m.name}] started", cold: o[:cold])
+      end
+    end
 
     # Memory to disk, process ended; `flk machine start` goes on from there.
     def machine_suspend(args, o)
