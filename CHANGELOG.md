@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.17.0 (2026-12-22)
+
 Added:
 
 - `flk stop-all --check [--json]`: a check before a planned stop or
