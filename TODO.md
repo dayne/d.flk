@@ -73,6 +73,22 @@ docs/history.md).
 
 ## Setup and host checks
 
+- [x] **`flk doctor` cost 1.4s of CPU on mud** (asked by mud's host
+  session, 2026-12-22: mud-health ran it every 5 minutes and the game
+  machines felt it). Profiled that day: `podman info` 0.63s (it asks
+  dpkg about each helper), then one `podman images` per flk.local
+  repository (0.1s each, six of them), ruby and flk 0.15s. Built on
+  branch `doctor-cheaper`, not merged: the `podman info` answer is kept
+  until podman or a registries file changes, one image listing, the
+  boot unit asked once: 0.34s, same output. No `--quick` mode: nothing
+  is skipped.
+- [ ] **One cheap call for every app's newest backups** (mud's host
+  session, 2026-12-22; also lazyflk's sprint 7 item 6). Machines are
+  already cheap in one call: `flk context --all --json --no-host`
+  (0.2s on mud). Backups take `flk volumes backups` once per app
+  (0.17s each); `flk volumes backups --all --json` would be one. Not
+  built; two tools now ask.
+
 - [ ] **The new host setup, once on mud and on nexus** (Dayne):
   `sudo /home/dayne/flk/setup-host.sh --user dayne` on mud and `sudo
   /home/dayne/Projects/d.flk/setup-host.sh --user dayne` on nexus. Until
