@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.20.0 (2026-12-22)
+
 Added:
 
 - `flk volumes restore NAME --from FILE`: restore an ext4 image from
