@@ -217,10 +217,31 @@ module Flk
     def apps_list(_args, o)
       reap_exited
       apps = apps_summary
+      return apps_list_peers(apps, o) if o[:peers]
       return puts(JSON.pretty_generate(apps)) if o[:json]
       return puts("No apps") if apps.empty?
       Util.table(%w[NAME MACHINES STARTED RELEASE],
                  apps.map { [_1["name"], _1["machines"], _1["started"], _1["release"] ? "v#{_1['release']}" : "-"] })
+    end
+
+    # --peers: this host's apps and every known peer's, each with its
+    # "host" (the name -H takes here). A peer that can't be asked is
+    # named on stderr and makes the exit 1; the others are still listed.
+    def apps_list_peers(apps, o)
+      peers = ask_peers(%w[apps list --json])
+      rows = apps.map { _1.merge("host" => Peer.self_name) } +
+             peers.flat_map { |p| Array(p["data"]).map { _1.merge("host" => p["name"]) } }
+      if o[:json]
+        puts JSON.pretty_generate(rows)
+      elsif rows.empty?
+        puts "No apps"
+      else
+        Util.table(%w[HOST NAME MACHINES STARTED RELEASE],
+                   rows.map { [_1["host"], _1["name"], _1["machines"], _1["started"], _1["release"] ? "v#{_1['release']}" : "-"] })
+      end
+      missed = peers.select { _1["why"] }
+      missed.each { warn "  #{_1['name']}: not listed: #{_1['why']}" }
+      exit 1 if missed.any?
     end
 
     def apps_destroy(args, o)

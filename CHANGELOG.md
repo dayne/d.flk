@@ -26,6 +26,17 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `flk apps list --peers` and `flk context --all --peers`: this host's
+  apps and those of every peer it knows (`flk peers`), each asked over
+  ssh at once. `apps list --peers --json` adds `host` to each row (the
+  name `-H` takes here). `context --all --peers --json` adds `peers`:
+  `[{name, reachable, why, context}]`, `context` being that host's own
+  `context --all --json`, and `host` on every app. A peer that can't be
+  asked is named with the reason and the others are still shown (`apps
+  list --peers` then exits 1). Without `--peers` nothing changed.
+
 ## 0.23.0 (2026-12-22)
 
 Added:

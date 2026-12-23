@@ -200,6 +200,33 @@ test_host_peers() {
   echo 'name = "here"' >"$R/here-host.toml"
 }
 
+# R5: one list and one overview over this host and its peers.
+test_apps_and_context_of_the_peers_too() {
+  local out; out=$(here apps list --peers --json) || fail "apps list --peers: $out"
+  assert_eq "peer1 $PEER_APP" "$(ruby -rjson -e 'r = JSON.parse($stdin.read); puts r.map { "#{_1["host"]} #{_1["name"]}" }.join(",")' <<<"$out")"
+  assert_eq "[]" "$(here apps list --json | tr -d ' \n')" "without --peers: this host only"
+  out=$(here apps list --peers)
+  assert_contains "$out" "HOST"; assert_contains "$out" "peer1"
+  out=$(here context --all --peers --no-host --json) || fail "context --all --peers"
+  assert_eq "peer1 true peer1 $PEER_APP" "$(ruby -rjson -e 'c = JSON.parse($stdin.read); p = c["peers"][0]
+    puts [p["name"], p["reachable"], p["context"]["apps"][0]["host"], p["context"]["apps"][0]["name"]].join(" ")' <<<"$out")"
+  assert_eq false "$(ruby -rjson -e 'puts JSON.parse($stdin.read)["peers"][0]["context"]["host"].key?("ok")' <<<"$out")" "--no-host goes along"
+  assert_eq false "$(here context --all --no-host --json | ruby -rjson -e 'puts JSON.parse($stdin.read).key?("peers")')" "no peers key without --peers"
+  out=$(here context --all --peers --no-host)
+  assert_contains "$out" "# Host peer1"; assert_contains "$out" "## $PEER_APP"
+  out=$(here context --peers 2>&1) && fail "--peers without --all"
+  assert_contains "$out" "--peers goes with --all"
+  # a peer that can't be asked: the rest is still listed
+  printf 'name = "here"\n[peers]\n  gone = "nowhere"\n' >"$R/here-host.toml"
+  local rc=0; out=$(here apps list --peers --json 2>"$R/err") || rc=$?
+  assert_eq 1 "$rc" "an unreachable peer: exit 1"
+  assert_contains "$(cat "$R/err")" "gone: not listed"
+  assert_eq "$PEER_APP" "$(json_get 0.name <<<"$out")" "the others are listed"
+  out=$(here context --all --peers --no-host --json) || fail "context with an unreachable peer"
+  assert_eq "false true" "$(ruby -rjson -e 'g = JSON.parse($stdin.read)["peers"].find { _1["name"] == "gone" }; puts "#{g["reachable"]} #{g["context"].nil?}"' <<<"$out")"
+  echo 'name = "here"' >"$R/here-host.toml"
+}
+
 test_a_bad_host_key_fails_before_anything_is_sent() {
   mkdir -p "$R/bad"; printf 'app = "flkt-bad-%s"\n[flk]\n  host = "-oX"\n' "$RUN_ID" >"$R/bad/flk.toml"
   local n out; n=$(wc -l <"$FLK_FAKE_PEERS/calls.log")

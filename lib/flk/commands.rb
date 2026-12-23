@@ -45,13 +45,17 @@ module Flk
     LIST = [
       { name: "context", group: "Start here",
         opts: [["--all", "Every app on this host, not just the current one"], ["--json", "Print JSON"],
-               ["--no-host", "Skip the host checks (flk doctor): cheap enough to poll; host is just lan_ip"]], json: true,
+               ["--no-host", "Skip the host checks (flk doctor): cheap enough to poll; host is just lan_ip"],
+               ["--peers", "With --all: the other flk hosts this one knows too (flk peers), each asked over ssh"]], json: true,
         summary: "What flk sees right now: host health, the current app, machines, ports, next steps",
         notes: ["Run this first. It resolves the app the same way other commands do (-a APP, or flk.toml / fly.toml in the current directory) and works even when there is none.",
                 "Also tidies machines that exited on their own, like status does.",
                 "--json: next_steps are plain strings; next_steps_detail has the same steps in the same order as " \
                 "{text, app, machine, kind}, kind one of problem, optional, stopped (a machine stopped on purpose), " \
-                "setup (what a new app still needs), info, ok."] },
+                "setup (what a new app still needs), info, ok.",
+                "--all --peers --json adds peers: [{name, reachable, why, context}], context being that host's own " \
+                "context --all --json (null when it couldn't be asked; why says so), and host on every app, here and there: " \
+                "the name -H takes on this host."] },
       { name: "help", group: "Start here", args: "[COMMAND|TOPIC] [SUBCOMMAND]",
         opts: [["--all", "The full reference: concepts, every command, config, workflows, gotchas"],
                ["--json", "With --all: the command table as JSON"]],
@@ -246,7 +250,11 @@ module Flk
         ] },
       { name: "apps", group: "Apps", default_sub: "list", summary: "List or destroy apps",
         subs: [
-          { name: "list", aliases: %w[ls], opts: [JSON_OPT], json: true, summary: "All apps on this host" },
+          { name: "list", aliases: %w[ls], opts: [JSON_OPT, ["--peers", "Also the apps on the other flk hosts this one knows (flk peers)"]],
+            json: true, summary: "All apps on this host",
+            notes: ["--peers asks every known peer over ssh at once and adds host to each app (--json too): the name -H takes " \
+                    "here, so `flk -H HOST -a NAME status` is the next step. A peer that can't be asked is named on stderr " \
+                    "and the command exits 1, with the other hosts' apps still listed."] },
           { name: "destroy", args: "NAME", opts: [["-y", "--yes", "Don't ask for confirmation"],
                                                   ["--with-backups", "Also delete its backups in backup_dir (kept by default)"]],
             summary: "Destroy an app, its machines and volumes",

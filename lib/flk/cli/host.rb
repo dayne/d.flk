@@ -44,6 +44,27 @@ module Flk
       exit 1 if rows.any? { !_1["reachable"] }
     end
 
+    # Runs `flk ARGV` (a --json command) on every known peer at once:
+    # [{ "name", "reachable", "why", "data" }], data the parsed answer.
+    def ask_peers(argv, timeout: 30)
+      names = (Peer.peers.keys + Peer.remote_apps.values.map { _1["host"] }).uniq.sort - [Peer.self_name, Peer::LOCAL]
+      names.map do |n|
+        Thread.new do
+          out, err, code = Peer.capture(n, argv, timeout: timeout)
+          if code.zero?
+            { "name" => n, "reachable" => true, "why" => nil, "data" => JSON.parse(out) }
+          else
+            why = err.lines.map(&:strip).reject(&:empty?).last.to_s
+            { "name" => n, "reachable" => code != Peer::SSH_FAILED, "why" => why.empty? ? "flk #{argv.join(' ')} failed there (exit #{code})" : why, "data" => nil }
+          end
+        rescue JSON::ParserError
+          { "name" => n, "reachable" => true, "why" => "flk #{argv.join(' ')} printed something else there (an older flk?)", "data" => nil }
+        rescue Error => e
+          { "name" => n, "reachable" => false, "why" => e.message, "data" => nil }
+        end
+      end.map(&:value)
+    end
+
     def lifecycle_machines = (@app_name ? [app] : App.all).flat_map(&:machines)
 
     # The reason for a stop-all or resume: flk's units run them at

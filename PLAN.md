@@ -96,8 +96,9 @@ past P0.
 (`docs/remote-design.md`, "As built"; `flk help remote`). It is P0 plus
 the transport P1 needs, and it doesn't wait on Tailscale. Tested: fast,
 VM case 48, the full suite, and a `flkt-*` app from mud to nexus by
-hand. The app that needs it is `~/spaceengineers.flk`. Left of that
-plan: files across hosts (R4) and one view of both hosts (R5).
+hand. The app that needs it is `~/spaceengineers.flk`. Files
+across hosts (R4) and one view of both hosts (R5: `apps list --peers`,
+`context --all --peers`) were built on 2026-12-22.
 
 ### M6: Making apps (for flkforge)
 
