@@ -176,8 +176,24 @@ and keeps the replaced image aside as any restore does. Both hosts
 need a flk that has this (an older peer answers "unknown subcommand"). A backup in the peer's own backup dir needs
 none of this: `flk volumes restore NAME [BACKUP]` finds it there.
 
+## Every host in one list
+
+`flk apps list --peers` lists this host's apps and those of every peer
+it knows (`flk peers`), with a HOST column; `flk context --all --peers`
+is the overview of each host, one after the other. Each peer is asked
+over ssh, all at once.
+
+- `apps list --peers --json`: the usual rows, each with `host`, the
+  name `-H` takes here (`flk -H HOST -a NAME status`).
+- `context --all --peers --json`: this host's overview, plus `peers`:
+  `[{ name, reachable, why, context }]`, `context` being that host's own
+  `context --all --json`. Every app, here and there, has `host`.
+  `--no-host` is passed on.
+- A peer that can't be asked is named with the reason (`why`; on stderr
+  for `apps list`, which then exits 1), and the others are still shown.
+
 ## Not yet
 
-- One list of both hosts' apps (`flk apps list` shows this host; `flk -H
-  nexus apps list` the other), and events from both in one stream.
+- Events from every host in one stream (`flk -H HOST events --all -f`
+  is each host's own).
 - Moving an app and its volume from one host to another.

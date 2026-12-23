@@ -31,9 +31,27 @@ module Flk
 
     def cmd_context(_args, o)
       reap_exited
+      raise Error, "--peers goes with --all: flk context --all --peers" if o[:peers] && !o[:all]
       c = o[:all] ? host_context(no_host: o[:no_host]) : context(no_host: o[:no_host])
+      peers_context(c, o) if o[:peers]
       return puts(JSON.pretty_generate(c)) if o[:json]
       puts(o[:all] ? host_context_text(c) : context_text(c))
+      Array(c["peers"]).each do |p|
+        puts "", "# Host #{p['name']}  (flk -H #{p['name']} ...)"
+        puts p["context"] ? host_context_text(p["context"]).sub(/\A# flk host overview\n\n/, "") : "not asked: #{p['why']}"
+      end
+    end
+
+    # --all --peers: every known peer's own `context --all` beside this
+    # host's: c["peers"] = [{ name, reachable, why, context }], and "host"
+    # on every app, here and there (the name -H takes on this host).
+    def peers_context(c, o)
+      c["apps"].each { _1["host"] = Peer.self_name }
+      c["peers"] = ask_peers(["context", "--all", "--json", *("--no-host" if o[:no_host])], timeout: 60).map do |p|
+        ctx = p.delete("data")
+        Array(ctx && ctx["apps"]).each { _1["host"] = p["name"] }
+        p.merge("context" => ctx)
+      end
     end
 
     # Every app at once: what's running where, what's reachable, what's wrong.

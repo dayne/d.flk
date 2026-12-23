@@ -116,7 +116,8 @@ a Dockerfile for it: `flk help dockerfile`.
   `deploy` sends the directory first; `-H NAME` (or `FLK_HOST=NAME`) sends
   any command, `-H local` keeps it here. Output, `--json` and exit codes
   are that host's; exit 255 means ssh couldn't connect. `flk peers --json`
-  lists the hosts. Details: `flk help remote`.
+  lists the hosts; `flk apps list --peers` and `flk context --all
+  --peers` show every host's apps at once (`host` on each app). Details: `flk help remote`.
 - **Where the config is.** `launch` uses the current directory. After an
   app's first `launch` or `deploy` there, flk remembers its config file
   (`config_path` in `status --json`), so `flk -a APP deploy` and

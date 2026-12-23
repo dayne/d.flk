@@ -296,9 +296,11 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
   Additive, to tell lazyflk: `flk peers --json`;
   `flk version --json` (`host`); `origin` on a release; `-H HOST` /
   `FLK_HOST` on every command, so a second host is the same CLI with one
-  more option. `flk apps list` and `context --all` still show this host
-  only: one list over both hosts is R5 in `docs/remote-design.md`, and
-  lazyflk's wishes for its shape go there. gamebus: `flk -H nexus events
+  more option. One list over both hosts (R5) was built 2026-12-22 on
+  branch `r5-peers-view`, not merged: `flk apps list --peers [--json]`
+  (`host` on each row) and `flk context --all --peers [--json]`
+  (`peers: [{name, reachable, why, context}]`, `host` on each app); to
+  tell lazyflk and gamebus. gamebus: `flk -H nexus events
   --all -f --json` is nexus's stream (a follower cut off here stops
   there).
 
