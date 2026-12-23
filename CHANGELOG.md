@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.21.0 (2026-12-22)
+
 Added:
 
 - `flk stop-all --wait-hooks TIME` (`90s`, `10m`, `2h`): asks each
