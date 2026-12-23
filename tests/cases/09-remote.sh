@@ -493,6 +493,38 @@ test_files_cp_takes_its_local_side_from_this_host() {
   peer -a "$PEER_APP" volumes destroy xfer --yes >/dev/null 2>&1 || true
 }
 
+# volumes restore --from FILE for an app on a peer: the file is on this
+# host and crosses as a tar stream (the hidden `volumes receive` there).
+test_restore_from_a_file_on_this_host() {
+  local d="$R/rfrom" out img
+  mkdir -p "$d/seed"; echo kept >"$d/seed/a.txt"
+  peer -a "$PEER_APP" volumes create rsrc --size 1 --from-dir "$d/seed" >/dev/null || fail "volumes create on the peer"
+  img=$(peer -a "$PEER_APP" volumes list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["name"] == "rsrc" }["path"]')
+  cp --sparse=always "$img" "$d/world.ext4"
+  peer -a "$PEER_APP" volumes destroy rsrc >/dev/null 2>&1
+  peer -a "$PEER_APP" volumes create rdst --size 1 >/dev/null || fail "volumes create on the peer"
+
+  out=$(here volumes restore rdst --from "$d/world.ext4" 2>&1) || fail "restore --from: $out"
+  assert_contains "$out" "==> Sending $d/world.ext4"
+  assert_contains "$out" "==> Restoring rdst from here:$d/world.ext4"
+  assert_contains "$out" "The previous image is kept"
+  assert_eq kept "$(here files cat rdst:/a.txt)"
+  out=$(DIR="$d" here -a "$PEER_APP" volumes restore rdst --from world.ext4 --as rnew 2>&1) || fail "restore --from --as, relative: $out"
+  assert_contains "$out" "as new volume rnew"
+  assert_eq kept "$(here files cat rnew:/a.txt)"
+  [[ -f $d/world.ext4 ]] || fail "the file here is gone"
+
+  out=$(here volumes restore rdst --from "$d/nope.ext4" 2>&1) && fail "a missing local file was restored"
+  assert_contains "$out" "doesn't exist (on this host: here)"
+  out=$(here volumes restore rdst --from "$d/seed/a.txt" 2>&1) && fail "a text file was restored"
+  assert_contains "$out" "isn't an ext4 image"
+  out=$(here volumes restore nosuch --from "$d/world.ext4" 2>&1) && fail "restored a volume the peer doesn't have"
+  assert_contains "$out" "nosuch"
+  assert_eq "" "$(find "$R/peer1-state" -name '.flk-receive-*' -o -name '*.restoring')" "leftovers"
+  /usr/sbin/e2fsck -fn "$(peer -a "$PEER_APP" volumes list --json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["name"] == "rdst" }["path"]')" >/dev/null 2>&1 || fail "the volume isn't clean"
+  for v in rdst rnew; do peer -a "$PEER_APP" volumes destroy "$v" >/dev/null 2>&1 || true; done
+}
+
 test_destroy_there_forgets_the_app_here() {
   here -H peer1 apps destroy "$PEER_APP" --yes >/dev/null 2>&1 || fail "destroy on the peer"
   assert_eq "{}" "$(tr -d ' \n' <"$HERE_HOME/remote_apps.json")"

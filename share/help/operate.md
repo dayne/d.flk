@@ -203,7 +203,10 @@ volume. `flk volumes copy` sends one by hand (it skips what's already
 there), `flk volumes backups` shows where each backup's copy still is
 (`--json`: a copy pruned there has `pruned_at`), and
 `flk doctor` warns when a volume's newest copy is older than
-`backup_copy_warn_days` (8).
+`backup_copy_warn_days` (8). To restore from a copy, or from any image
+file: `flk volumes restore NAME --from FILE` (with `--as NEW` for a new
+volume); for an app on another host FILE is on the host you type at and
+is sent over (`flk help remote`).
 
 **Files in a volume.** `flk files ls|cat|cp|rm|mkdir|chown` work on a
 volume's files without mounting it or root (`VOL:PATH`, e.g.

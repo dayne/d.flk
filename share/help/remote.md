@@ -159,10 +159,25 @@ is reached from here. Both hosts need a flk that has this (an older
 peer answers "unknown subcommand 'flk files receive'"). To copy between
 the peer's own filesystem and a volume, run `flk files cp` on the peer.
 
+## A backup from this host into a volume there
+
+`flk volumes restore NAME --from FILE` restores an image file, and for
+an app on another host FILE is on the host the command is typed at:
+
+    flk volumes restore sedata --from /data/backup/flk-nexus/spaceengineers-flk/sedata/sedata-20261222T100000Z.ext4
+    flk volumes restore sedata --from ./sedata.ext4 --as sedata_look   # a new volume, nothing stopped
+
+This is how a copy kept on this host (the peer's `backup_copy_to`)
+gets back when the peer's own backups are gone. The image crosses over
+the same ssh, sparse: only its blocks in use are sent. The peer checks
+first that the volume's machine is stopped and that the image fits,
+unpacks it beside the volume, replays its journal if it needs that,
+and keeps the replaced image aside as any restore does. Both hosts
+need a flk that has this (an older peer answers "unknown subcommand"). A backup in the peer's own backup dir needs
+none of this: `flk volumes restore NAME [BACKUP]` finds it there.
+
 ## Not yet
 
-- `flk volumes restore --from FILE` reads the peer's filesystem, not
-  this one. Copy the file over first (`scp`).
 - One list of both hosts' apps (`flk apps list` shows this host; `flk -H
   nexus apps list` the other), and events from both in one stream.
 - Moving an app and its volume from one host to another.

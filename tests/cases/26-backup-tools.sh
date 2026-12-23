@@ -667,3 +667,34 @@ test_backups_of_every_app_in_one_call() {
   out=$("$FLK_BIN" -a "$APP" volumes backups --all 2>&1) && fail "--all with -a"
   assert_contains "$out" "--all and -a don't go together"
 }
+
+# restore --from FILE: an image from anywhere (a copy kept elsewhere) is
+# the backup, over the volume or as a new one.
+test_restore_from_a_file() {
+  local d="$WORK/from-$RUN_ID" f out
+  mkdir -p "$d"; f="$d/elsewhere.ext4"
+  cp --sparse=always "$(backups_json | ruby -rjson -e 'puts JSON.parse($stdin.read).find { _1["volume"] == "data" }["path"]')" "$f"
+  echo later >"$d/after.txt"; flk files cp "$d/after.txt" data:/ >/dev/null || fail "files cp"
+  out=$(flk volumes restore data --from "$f") || fail "restore --from failed: $out"
+  assert_contains "$out" "==> Restoring data from $f"
+  assert_contains "$out" "flk volumes restore data --discard-previous"
+  assert_eq v1 "$(flk files cat data:/data.txt)"
+  flk files cat data:/after.txt >/dev/null 2>&1 && fail "the volume still has what came after the backup"
+  [[ -f $f ]] || fail "the file was taken, not copied"
+  ls "$(vol_path data)".before-restore-* >/dev/null || fail "old image not kept"
+  flk volumes restore data --discard-previous >/dev/null
+  out=$(flk volumes restore data --from "$f" --as fromfile) || fail "restore --from --as failed: $out"
+  assert_eq v1 "$(flk files cat fromfile:/data.txt)"
+  assert_contains "$(flk volumes list --json)" '"restored_from": "elsewhere.ext4"'
+  # what can't work says so, and changes nothing
+  out=$(flk volumes restore data --from "$d/nope.ext4" 2>&1) && fail "restored from a missing file"
+  assert_contains "$out" "doesn't exist"
+  out=$(flk volumes restore data --from "$d/after.txt" 2>&1) && fail "restored from a text file"
+  assert_contains "$out" "isn't an ext4 image"
+  out=$(flk volumes restore data latest --from "$f" 2>&1) && fail "took a backup and a file"
+  assert_contains "$out" "it goes with the volume only"
+  out=$(flk volumes restore data --from "$(vol_path data)" 2>&1) && fail "restored a volume from itself"
+  assert_contains "$out" "own image"
+  [[ -z $(ls "$(vol_path data)".before-restore-* "$(vol_path data)".restoring 2>/dev/null) ]] || fail "a refused restore left something"
+  flk volumes destroy fromfile >/dev/null; rm -rf "$d"
+}

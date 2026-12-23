@@ -40,9 +40,10 @@ module Flk
       app_name = @app_name || cfg&.app
       warn "flk: on #{host}#{" ([flk] host in #{File.basename(cfg.path)})" if !explicit && cfg&.host == host}" if $stderr.tty?
 
-      if name == "files" && (code = files_cp_across(host, argv, app_name))
+      code = (files_cp_across(host, argv, app_name) if name == "files") || (restore_across(host, argv, app_name) if name == "volumes")
+      if code
         if code == Peer::SSH_FAILED
-          warn "#{Util.red('Error:')} flk files cp didn't run: no ssh connection to #{host} (#{[*Peer.ssh, Peer.dest(host)].join(' ')})"
+          warn "#{Util.red('Error:')} flk #{name == 'files' ? 'files cp' : 'volumes restore'} didn't run: no ssh connection to #{host} (#{[*Peer.ssh, Peer.dest(host)].join(' ')})"
           warn "Next: flk peers"
         end
         exit code unless code.zero?
@@ -133,6 +134,35 @@ module Flk
         puts "Copied #{rest[0]} on #{host} to #{local}"
       end
       0
+    end
+
+    # `volumes restore NAME --from FILE` for an app on a peer: FILE is on
+    # this host. It crosses as a sparse tar stream to the peer's hidden
+    # `volumes receive`, which restores it there. nil when the command
+    # isn't that: the peer answers it as typed.
+    def restore_across(host, argv, app_name)
+      rest = argv.drop(argv.index("volumes") + 1)
+      return nil unless rest.shift == "restore"
+      o = parse_opts(Commands.find("restore", Commands.find("volumes")[:subs]), rest)
+      return nil unless o && o[:from] && !o[:discard_previous]
+      raise Error, FROM_ALONE if rest.size != 1 || o[:to] || o[:from_app]
+      raise Error, "--path goes with --as" if o[:path] && !o[:as]
+      raise Error, "no app: pass -a APP or run inside a directory with flk.toml/fly.toml" unless app_name
+      tar = Util.which("tar") or raise Error, "tar is needed to send an image to #{host}"
+      local = File.expand_path(o[:from])
+      raise Error, "#{o[:from]} doesn't exist (on this host: #{Peer.self_name})" unless File.exist?(local)
+      file_backup(local)
+      real = File.realpath(local)
+      bytes = Backup.used_bytes(real)
+      puts "==> Sending #{local} (#{Backup.gb(bytes)}) to #{host}"
+      code, packed = Peer.pipe(host, ["-a", app_name, "volumes", "receive", rest[0], "--from", "#{Peer.self_name}:#{local}", "--bytes", bytes.to_s,
+                                      *(["--as", o[:as]] if o[:as]), *(["--path", o[:path]] if o[:path])],
+                               feed: [tar, "-c", "-S", "-C", File.dirname(real), "-f", "-", "--", File.basename(real)])
+      if code.zero? && packed.positive?
+        raise Error, "tar couldn't read all of #{local} (its messages are above): what was restored on #{host} may be damaged; " \
+                     "correct it and restore again"
+      end
+      code
     end
 
     # What `files cp` can put in a volume, checked before any of it is

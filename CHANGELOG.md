@@ -26,6 +26,23 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `flk volumes restore NAME --from FILE`: restore an ext4 image from
+  anywhere (a copy at `backup_copy_to`, a backup made on another
+  host), over the volume or with `--as NEW` as a new one. FILE is
+  copied, its journal is replayed if needed, and an image e2fsck can't
+  repair is refused before the volume changes. For an app on another
+  host (`[flk] host`, `-H`) FILE is on the host the command is typed
+  at and crosses over ssh, sparse (the last part of R4). Both hosts
+  need this version.
+
+Fixed:
+
+- A check of an image whose name doesn't end in `.ext4` (a `--path`
+  volume) could write e2fsck's output over the image; the log now
+  always goes beside it.
+
 ## 0.19.0 (2026-12-22)
 
 Added:

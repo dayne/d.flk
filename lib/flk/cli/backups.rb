@@ -423,11 +423,11 @@ module Flk
       raise Error, "#{path} already exists" if File.exist?(path)
       raise Error, "#{File.dirname(path)} doesn't exist" if o[:path] && !File.directory?(File.dirname(path))
       FileUtils.mkdir_p(File.dirname(path))
-      Backup.room!(b["path"], File.dirname(path))
-      puts "==> Restoring #{b['file']} (#{Util.ago(b['created_at'])}) as new volume #{name}"
+      Backup.room!(b["path"], File.dirname(path)) unless b["move"]
+      puts "==> Restoring #{b['shown'] || b['file']} (#{Util.ago(b['created_at'])}) as new volume #{name}"
       t0 = Time.now
       begin
-        Backup.copy(b["path"], path)
+        place_backup(b, path)
         state, = Backup.check(path) if Backup.needs_recovery?(path) # an unchecked copy: replay its journal
       rescue StandardError
         FileUtils.rm_f(path)
@@ -438,13 +438,16 @@ module Flk
                            "restored_from" => b["file"] }.merge(o[:path] ? { "external" => true } : {})
                                                          .merge(from ? { "restored_from_app" => from.name } : {}))
       puts "Restored #{b['file']} into #{id} (#{name}) in #{(Time.now - t0).round(1)}s#{", at #{path}" if o[:path]}. " +
-           (from ? "#{from.name} and its #{v['name']} weren't touched." : "#{v['name']} wasn't touched.")
+           (if from then "#{from.name} and its #{v['name']} weren't touched."
+            elsif b["shown"] then "Nothing else was changed."
+            else "#{v['name']} wasn't touched."
+            end)
       source = (config_for(a.name)&.mounts || []).any? { _1["source"] == name }
       if source
         puts Util.yellow("Note: #{name} is a [[mounts]] source, so the next machine that needs a #{name} volume may attach this one.")
       end
       return next_step("flk deploy   (a machine takes #{name})", "flk files ls #{name}:/   (look inside)") if from && source
-      next_step(from ? "flk files ls #{name}:/   (look inside)" : "debugfs -R 'ls -l /' #{path}   (look inside)",
+      next_step(from || b["shown"] ? "flk files ls #{name}:/   (look inside)" : "debugfs -R 'ls -l /' #{path}   (look inside)",
                 "flk volumes destroy #{name}   (when done)")
     end
 
@@ -479,25 +482,93 @@ module Flk
       next_step("flk disk")
     end
 
+    # restore --from FILE: an image file as the backup (a copy kept
+    # somewhere else, a backup of another host). shown: what messages call
+    # it; move: it's flk's own temporary file beside the volume, so it
+    # becomes the volume and isn't copied.
+    def file_backup(file, shown: nil, move: false)
+      path = File.expand_path(file)
+      shown ||= path
+      raise Error, "#{shown} doesn't exist" unless File.exist?(path)
+      raise Error, "#{shown} isn't a file" unless File.file?(path)
+      raise Error, "#{shown} can't be read by #{Etc.getpwuid.name}" unless File.readable?(path)
+      unless Backup.ext4?(path)
+        raise Error, "#{shown} isn't an ext4 image: --from takes a volume's image, as flk volumes backup writes them (BACKUP_DIR/APP/VOLUME/*.ext4)"
+      end
+      { "file" => File.basename(shown), "path" => path, "created_at" => File.mtime(path).utc.iso8601, "shown" => shown, "move" => move }
+    end
+
+    def place_backup(b, dst) = b["move"] ? File.rename(b["path"], dst) : Backup.copy(b["path"], dst)
+
+    FROM_ALONE = "--from FILE is the backup: it goes with the volume only (no BACKUP, --to or --from-app)"
+
     def volumes_restore(args, o)
       return discard_previous(args, o) if o[:discard_previous]
       raise Error, "restore takes a volume and optionally a backup" unless (1..2).cover?(args.size)
       raise Error, "--path goes with --as" if o[:path] && !o[:as] && !o[:from_app]
+      raise Error, FROM_ALONE if o[:from] && (args.size != 1 || o[:to] || o[:from_app])
       a = app
       return restore_from_app(a, args, o) if o[:from_app]
       v = backup_volume!(a, args[0], allow_gone: o[:as])
-      b = Backup.find!(Backup.root!(o[:to]), a.name, v, args[1])
+      b = o[:from] ? file_backup(o[:from]) : Backup.find!(Backup.root!(o[:to]), a.name, v, args[1])
       return restore_as(a, v, b, o) if o[:as]
+      restore_over(a, v, b)
+    end
+
+    # The far end of `flk volumes restore NAME --from FILE` typed on
+    # another host: the image arrives as a tar stream on stdin, is unpacked
+    # beside where the volume's image is (so it only has to be renamed)
+    # and restored as --from does.
+    def volumes_receive(args, o)
+      raise Error, "receive takes one volume" unless args.size == 1
+      a = app
+      v = backup_volume!(a, args[0], allow_gone: o[:as])
+      if o[:as]
+        volume_name!(o[:as])
+        dir = o[:path] ? File.dirname(external_path!(o[:path])) : File.join(a.dir, "volumes")
+        raise Error, "#{dir} doesn't exist" if o[:path] && !File.directory?(dir)
+        raise Error, "#{File.expand_path(o[:path])} already exists" if o[:path] && File.exist?(File.expand_path(o[:path]))
+        FileUtils.mkdir_p(dir)
+      else
+        raise Error, "--path goes with --as" if o[:path]
+        if (m = volume_holder(a, v)) # before anything is sent
+          raise Error, held_by(m, v)
+        end
+        dir = File.dirname(v["path"])
+      end
+      need = o[:bytes].to_i
+      free = Backup.free_bytes(dir)
+      raise Error, "not enough space in #{dir}: the image needs about #{Backup.gb(need)}, #{Backup.gb(free)} is free" unless Backup.room?(need, free)
+      tar = Util.which("tar") or raise Error, "tar is needed to receive an image"
+      Dir.mktmpdir(".flk-receive-", dir) do |t|
+        system(tar, "-x", "-S", "-C", t, "--no-same-owner", "-f", "-") or raise Error, "the image didn't arrive whole (tar failed): nothing was restored"
+        got = Dir.children(t)
+        raise Error, "expected one image in the stream, got #{got.size}: nothing was restored" unless got.size == 1
+        b = file_backup(File.join(t, got.first), shown: o[:from] || got.first, move: true)
+        o[:as] ? restore_as(a, v, b, o) : restore_over(a, v, b)
+      end
+    end
+
+    def restore_over(a, v, b)
       if (m = volume_holder(a, v))
         raise Error, held_by(m, v)
       end
       dst = v["path"]
-      Backup.room!(b["path"], File.dirname(dst))
+      raise Error, "#{b['shown']} is #{v['name']}'s own image" if b["shown"] && File.exist?(dst) && File.identical?(b["path"], dst)
+      Backup.room!(b["path"], File.dirname(dst)) unless b["move"]
       aside = "#{dst}.before-restore-#{Time.now.utc.strftime(Backup::STAMP)}"
-      puts "==> Restoring #{v['name']} from #{b['file']} (#{Util.ago(b['created_at'])})"
+      puts "==> Restoring #{v['name']} from #{b['shown'] || b['file']} (#{Util.ago(b['created_at'])})"
       Util.with_lock do
         raise Error, "#{v['name']} is in use again" if volume_holder(a, v)
-        Backup.copy(b["path"], "#{dst}.restoring")
+        place_backup(b, "#{dst}.restoring")
+        if b["shown"] # not one of flk's checked backups: replay its journal, and refuse a broken one
+          state, = Backup.check("#{dst}.restoring") if Backup.needs_recovery?("#{dst}.restoring")
+          if state == "errors"
+            FileUtils.rm_f("#{dst}.restoring")
+            raise Error, "e2fsck found errors it couldn't fix in #{b['shown']} (#{Backup.log_path("#{dst}.restoring", 'fsck')}): " \
+                         "#{v['name']} wasn't changed"
+          end
+        end
         File.rename(dst, aside) if File.exist?(dst)
         File.rename("#{dst}.restoring", dst)
         set_volume_size(a, v, dst)
