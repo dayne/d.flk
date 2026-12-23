@@ -295,7 +295,8 @@ To ask whether this flk has a setting, look for its `key` (such as
   the config's directory, with `FLK_APP` and `FLK_MACHINES` (the running
   machines' IDs), for every app with a running machine, and stops
   nothing. Exit non-zero to object; the last line printed is the reason
-  (`2 players on`). It is for the one about to reboot the host: a
+  (`2 players on`). `--wait-hooks TIME` runs it again every 15s until it
+  passes, so keep it quick and free of side effects. It is for the one about to reboot the host: a
   shutdown itself asks nobody. A deploy's own gate is `[deploy]
   before_roll`; the two can call the same script.
 - `[flk] on_host_stop` (flk only): `"stop"` (default) or `"suspend"`:

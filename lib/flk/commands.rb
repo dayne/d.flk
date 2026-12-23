@@ -94,6 +94,8 @@ module Flk
       { name: "stop-all", group: "Host",
         opts: [["--suspend", "Suspend every machine that can be, whatever its app's on_host_stop says"],
                ["--check", "Stop nothing: ask each running app whether a stop suits it now ([flk] before_host_stop)"],
+               ["--wait-hooks TIME", "Ask the apps first and wait up to TIME (90s, 10m, 2h) until none objects; then stop them, " \
+                                     "or with --check stop nothing"],
                JSON_OPT], json: true,
         summary: "Gracefully stop every running machine, remembering to resume them",
         notes: ["--check is for the one about to reboot the host or restart flk's units: it stops nothing. For each app with a " \
@@ -102,6 +104,10 @@ module Flk
                 "its last line is the reason (\"2 players on\"). Exit 0: nothing objects; exit 2: an app does. An app without " \
                 "the key isn't asked. --json (with --check): [{ app, machines: [ID], command, ok (true, false, or null when " \
                 "not asked), detail }]. The stop-all of a shutdown asks nobody: it can't be refused.",
+                "--wait-hooks TIME asks the same question again every 15s until no app objects, for TIME at most, and says " \
+                "who objects whenever that changes. flk stop-all --wait-hooks 10m then stops the machines; if an app still " \
+                "objects after TIME nothing is stopped and the exit code is 2. With --check it only waits: " \
+                "flk stop-all --check --wait-hooks 10m && sudo reboot. (--json prints the last answers; the waiting goes to stderr.)",
                 "What the host does at shutdown (flk-machines.service): all machines stop in parallel, each with its kill_timeout, and `flk resume` brings them back.",
                 "Run by a unit, it sends a host.stopping event first (shutdown: true when the host is going down, false when only flk's units stop).",
                 "Machines of an app with [flk] on_host_stop = \"suspend\" are suspended instead (flk machine suspend): their memory " \

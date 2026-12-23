@@ -615,6 +615,24 @@ test_stop_all_check_asks_the_running_apps() {
   out=$(f stop-all --json 2>&1) && fail "--json without --check stopped the machines"
   assert_contains "$out" "--json goes with --check"
   out=$(f stop-all --check --suspend 2>&1) && fail "--check with --suspend"
-  kill "${pids[@]}" 2>/dev/null; sleep 0.2
+  # --wait-hooks: asked again until nothing objects, or the time is over
+  echo "1 player on" >"$hh/src/busy/players"; rc=0
+  out=$(FLK_WAIT_HOOKS_EVERY=0.2 f stop-all --wait-hooks 1s 2>&1) || rc=$?
+  assert_eq 2 "$rc" "exit 2 when the time is over"
+  assert_contains "$out" "Waiting up to 1s for 1 app"
+  assert_contains "$out" "flkt-busy objects: 1 player on"
+  assert_contains "$out" "Still objecting after 1s: nothing was stopped"
+  assert_eq 1 "$(grep -c "Waiting up to" <<<"$out")" "said once while nothing changed"
+  kill -0 "${pids[@]}" || fail "--wait-hooks stopped something though an app objected"
+  (sleep 0.7; : >"$hh/src/busy/players") &
+  out=$(FLK_WAIT_HOOKS_EVERY=0.2 f stop-all --check --wait-hooks 20s 2>&1) || fail "--check --wait-hooks didn't see the app give way: $out"
+  assert_contains "$out" "flkt-busy objects: 1 player on"
+  assert_contains "$out" "Nothing objects to a stop."
+  kill -0 "${pids[@]}" || fail "--check --wait-hooks stopped something"
+  out=$(f stop-all --wait-hooks soon 2>&1) && fail "took 'soon' for a time"
+  assert_contains "$out" "--wait-hooks takes a time"
+  out=$(FLK_WAIT_HOOKS_EVERY=0.2 f stop-all --wait-hooks 20s 2>&1) || true
+  assert_contains "$out" "==> Stopping 3 machines" "with nothing objecting it goes on to stop"
+  kill "${pids[@]}" 2>/dev/null || true; sleep 0.2
   assert_contains "$(f stop-all --check)" "Nothing running"
 }

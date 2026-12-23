@@ -54,6 +54,16 @@ Exit 0 means nothing objects, 2 that an app does (`--json` for a
 script; `flk -H HOST stop-all --check` for another host). The shutdown
 itself never asks: a reboot can't be refused, so check before typing it.
 
+To wait for the apps instead of asking once, add `--wait-hooks TIME`
+(`90s`, `10m`, `2h`). flk asks again every 15s and says who objects
+whenever that changes:
+
+    flk stop-all --check --wait-hooks 10m && sudo reboot
+    flk stop-all --wait-hooks 10m      # wait, then stop the machines
+
+If an app still objects when the time is over, nothing is stopped and
+the exit code is 2.
+
 **Suspend instead of stop.** A stop and a boot cost every app its own
 start-up (a world loading, a JVM warming). With `[flk] on_host_stop =
 "suspend"` in an app's flk.toml (then a deploy), `flk stop-all` writes
