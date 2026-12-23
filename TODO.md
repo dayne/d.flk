@@ -147,7 +147,7 @@ shape. G1–G16 are done (`docs/history.md`; G15–G16 in git log).
 Checked 2026-12-22 against lazyflk's code (`~/d.lazyflk` at f241cc0, its
 0.11.0): it reads every entry ticked below (it took them from this
 list and `CHANGELOG.md`; its own "From flk" notes stop at 2026-11-24).
-Still open: sprint 7's items 5 and 6 (not built in flk), and "Apps on
+Sprint 7's items 5 and 6 are built since (flk 0.23.0, 0.19.0). Still open: "Apps on
 another host" (it uses no `flk peers` or `-H` yet; one view of both
 hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
 ("From flk 0.16.0", 2026-12-22).
@@ -183,7 +183,7 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
   `memory_reserve_mb` (through `host_keys`); `memory.reserve_mb` in
   `flk doctor --json` (null: unset); the `memory` check can now be
   `warn`, so it can show under Needs attention like any host check.
-- [ ] **Asked by lazyflk, 2026-12-21 (its sprint 7: a host Backups tab
+- [x] **Asked by lazyflk, 2026-12-21 (its sprint 7: a host Backups tab
   and a Disk screen that says what can be freed; lazyflk `TODO.md`).**
   All additive; none blocks lazyflk, which shows less until they exist.
   Items 1 to 4 are in 7e05bcf, flk 0.14.0 (2026-12-21):
@@ -191,7 +191,7 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
   `estimate`), `engine_store` and `filesystems` in `flk disk --json`,
   `restore_leftovers` per app there and per volume in `volumes list
   --json`; the command that removes them is `volumes restore NAME
-  --discard-previous`. Items 5 and 6 are open.
+  --discard-previous`. Item 6 is in 0.19.0, item 5 in 0.23.0.
   1. `flk images prune --dry-run --json` with bytes: what a prune would
      free (`{ images: [{ id, bytes }], bytes }` or only the total).
      Today the dry run gives a count.
@@ -211,9 +211,9 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
      missed (on mud: `gate_tailscale`, `ncm`, `redditp/home`). An idea:
      `[flk.backup] none = ["VOLUME"]` or a key on the mount, shown in
      `volumes list --json`; lazyflk shows such volumes dim until then.
-     Built 2026-12-22 on branch `no-backup`, not merged: `[flk.backup]
-     none = ["VOLUME"]`; `no_backup: true` in `volumes list --json` and
-     in the volumes of `context --json`; to tell lazyflk.
+     In flk 0.23.0 (2026-12-22): `[flk.backup] none = ["VOLUME"]`;
+     `no_backup: true` in `volumes list --json` and in the volumes of
+     `context --json`; lazyflk told.
   6. Maybe, only if lazyflk's Backups tab proves slow: every app's
      backups in one call (`flk volumes backups --all --json`). It makes
      one call per app today. In flk 0.19.0 (2026-12-22;

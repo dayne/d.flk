@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.23.0 (2026-12-22)
+
 Added:
 
 - `[flk.backup] none = ["VOLUME"]` in flk.toml: volumes that are meant
