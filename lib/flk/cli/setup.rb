@@ -560,11 +560,14 @@ module Flk
     # With backup_warn_days: has every volume that is being backed up got
     # a backup that recent? flk doesn't know when backups should run (cron
     # does), so without the setting it says nothing; a volume that was
-    # never backed up isn't one that is being backed up.
+    # never backed up isn't one that is being backed up, nor is one in
+    # [flk.backup] none.
     def backup_age_check(record, root)
       days = Host.settings["backup_warn_days"] or return
       old = App.all.flat_map do |a|
+        none = no_backup_names(a)
         a.volumes.filter_map do |v|
+          next if none.include?(v["name"])
           bs = Backup.list(root, a.name, v)
           newest = bs.filter_map { Backup.time_of(_1["created_at"]) }.max or next
           # counted from the last time a job found it still current (backup --if-changed)
@@ -586,7 +589,9 @@ module Flk
       dest = Host.settings["backup_copy_to"] or return no_backup_copy_check(record, root)
       days = (Host.settings["backup_copy_warn_days"] || 8).to_f
       stale = App.all.flat_map do |a|
+        none = no_backup_names(a)
         a.volumes.filter_map do |v|
+          next if none.include?(v["name"])
           bs = Backup.list(root, a.name, v)
           next if bs.empty?
           t = Backup.copy_fresh_at(bs, Backup.remote?(dest) ? dest : File.expand_path(dest))

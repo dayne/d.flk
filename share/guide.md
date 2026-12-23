@@ -347,6 +347,13 @@ To ask whether this flk has a setting, look for its `key` (such as
   `FLK_APP`, `FLK_VOLUME` and `FLK_BACKUP_REASON` (`backup`,
   `before_deploy` or `verify`); exit 0 means good. It can read files without
   mounting: `debugfs -R 'stat /world/level.dat' "$FLK_BACKUP"`.
+  `none`: a list of volume names that are meant to have no backups (a
+  cache, files that can be downloaded again): `flk volumes backup`
+  without names leaves them out and says so, `before_deploy` doesn't
+  copy them, doctor's age checks pass them by, and `flk volumes list`
+  marks them (`no_backup` in `--json`, and in the volumes of `flk
+  context --json`). Naming one (`flk volumes backup cache`) still backs
+  it up, and its old backups stay until you delete them.
   `changed`: a host command that `flk volumes backup --if-changed` (what
   a scheduled job runs) asks before it copies anything: exit 10 means
   nothing is new since the newest good backup, so none is made; any other

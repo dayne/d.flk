@@ -126,6 +126,7 @@ module Flk
       ["flk.backup", "keep_weekly", "integer", nil, "Beside keep: the newest good backup of each of this many weeks that have one (default: the host's backup_keep_weekly, else 0).", :flk],
       ["flk.backup", "verify", "string", nil, "A host command that checks a backup (FLK_BACKUP is the image); exit 0 means good.", :flk],
       ["flk.backup", "changed", "string", nil, "A host command asked by `volumes backup --if-changed`: exit 10 means nothing is new (skip), anything else backs up.", :flk],
+      ["flk.backup", "none", "list", nil, "Volumes meant to have no backups: left out by flk volumes backup (unless named), by before_deploy and by doctor's age checks.", :flk],
       ["flk.backup", "before_deploy", "boolean", false, "Back up each machine's volumes while it's stopped for a deploy or rollback.", :flk]
     ].freeze
 

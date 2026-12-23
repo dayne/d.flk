@@ -4,13 +4,14 @@ module Flk
     private
 
     def volumes_list(_args, o)
-      v = app.volumes.map { |x| (l = restore_leftovers(x)).any? ? x.merge("restore_leftovers" => l) : x }
+      v = with_no_backup(app, app.volumes).map { |x| (l = restore_leftovers(x)).any? ? x.merge("restore_leftovers" => l) : x }
       return puts(JSON.pretty_generate(v)) if o[:json]
       return puts("No volumes") if v.empty?
       ext = v.any? { App.external_volume?(_1) }
       Util.table(%w[ID NAME SIZE ATTACHED CREATED] + (ext ? ["FILE (external)"] : []),
                  v.map { [_1["id"], _1["name"], "#{_1['size_gb']}GB", _1["attached_machine"] || "-", Util.ago(_1["created_at"])] +
                          (ext ? [App.external_volume?(_1) ? _1["path"] : "-"] : []) })
+      v.select { _1["no_backup"] }.each { puts "#{_1['name']}: meant to have no backups ([flk.backup] none)" }
       v.each do |x|
         l = x["restore_leftovers"] or next
         puts "#{x['name']}: #{l.size} image#{'s' if l.size > 1} kept from before a restore (#{Backup.gb(l.sum { _1['bytes'] })}); " \
