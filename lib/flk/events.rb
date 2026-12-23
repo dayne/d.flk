@@ -25,6 +25,9 @@ module Flk
       "check.passed" => "a health check passed: during a deploy, or the first time since a boot (flk check)",
       "check.failed" => "a health check failed: during a deploy, or one that passed before (flk check)",
       "check.recovered" => "a health check that was failing passes again (flk check)",
+      "check.restart" => "a check with on_failure = \"restart\" failed enough runs in a row: flk restarts the machine " \
+                         "(check, failed_runs, restart, of; flk-check.timer)",
+      "check.gave_up" => "a check still fails after the restarts on_failure allows: the machine is left running (check, restarts)",
       "host.problem" => "a host check (what flk doctor checks) began to warn or fail (flk check --host, flk-check.timer); app is null",
       "host.recovered" => "a host check that warned or failed passes again; app is null",
       "host.started" => "a unit of flk ran flk resume (boot: true at a boot of the host, false at a restart of flk's units; booted_at, machines); app is null",
@@ -72,11 +75,60 @@ module Flk
       # several flk processes at once
       File.open(path, File::WRONLY | File::APPEND | File::CREAT, 0o644) { _1.write("#{JSON.generate(ev)}\n") }
       Hosts.changed! if type.start_with?("machine.")
+      (notify(ev) rescue nil)
       ev
     rescue ArgumentError
       raise
     rescue StandardError
       nil
+    end
+
+    # ---------- the host's notify command (host.toml: notify, notify_events) ----------
+
+    # What it is told when notify_events isn't set: something began to go
+    # wrong, or is right again.
+    NOTIFY_DEFAULT = %w[check.failed check.recovered check.restart check.gave_up host.problem host.recovered machine.gave_up].freeze
+    NOTIFY_TIMEOUT = 60
+
+    # An entry of notify_events: a type, a group ("check.*") or "*".
+    def pattern?(s)
+      s.is_a?(String) && (s == "*" || TYPES.key?(s) || (s.end_with?(".*") && TYPES.keys.any? { _1.start_with?(s.chomp("*")) }))
+    end
+
+    def notify?(type, list) = list.any? { _1 == "*" || _1 == type || (_1.end_with?(".*") && type.start_with?(_1.chomp("*"))) }
+
+    def notify_log = File.join(ROOT, "notify.log")
+
+    # Runs the host's notify command for ev, when it asks for that type:
+    # the event as JSON on stdin (with "host"), FLK_EVENT, FLK_APP,
+    # FLK_MACHINE, FLK_DETAIL and FLK_HOST set. It runs on its own, 60s at
+    # most, and never holds up or fails the flk command that sent the
+    # event; what it prints, and a line when it fails, go to notify.log.
+    # wait: run it now whatever the type and return [exit status, output]
+    # (flk check --test-notify).
+    def notify(ev, wait: false)
+      set = Host.settings
+      cmd = set["notify"] or return nil
+      return nil unless wait || notify?(ev["type"], set["notify_events"] || NOTIFY_DEFAULT)
+      host = Peer.self_name
+      env = { "FLK_EVENT" => ev["type"], "FLK_APP" => ev["app"].to_s, "FLK_MACHINE" => ev["machine"].to_s,
+              "FLK_DETAIL" => ev["detail"].to_s, "FLK_HOST" => host }
+      run = Util.which("timeout") ? "timeout #{NOTIFY_TIMEOUT} sh -c \"$1\"" : "sh -c \"$1\""
+      body = JSON.generate(ev.merge("host" => host))
+      if wait
+        out, st = Open3.capture2e(env, "sh", "-c", run, "flk-notify", cmd, stdin_data: body, chdir: Dir.home)
+        return [st.exitstatus || 1, out]
+      end
+      File.truncate(notify_log, 0) if (File.size?(notify_log) || 0) > 1024 * 1024
+      r, w = IO.pipe
+      pid = spawn(env, "sh", "-c", "#{run}; c=$?; [ $c -eq 0 ] || echo \"$(date -u +%FT%TZ) notify for $FLK_EVENT#{' ' unless ev['app'].nil?}$FLK_APP: exit $c\" >&2",
+                  "flk-notify", cmd, in: r, out: [notify_log, "a"], err: [notify_log, "a"], chdir: Dir.home, pgroup: true)
+      r.close
+      w.write(body)
+      w.close
+      Process.detach(pid)
+    ensure
+      [r, w].each { _1.close unless _1.nil? || _1.closed? }
     end
 
     # Details are one line, whatever a cause brought (rsync, podman): its
@@ -93,7 +145,8 @@ module Flk
       "backup" => "a stop- or pause-mode backup", "stop-all" => "flk stop-all by hand", "resume" => "flk resume",
       "host" => "flk's services on the host: shutdown, boot, or a restart of the units",
       "policy" => "the restart policy", "secrets" => "flk secrets set", "extend" => "flk machine extend --restart",
-      "destroy" => "the machine is being deleted", "suspend" => "flk machine suspend"
+      "destroy" => "the machine is being deleted", "suspend" => "flk machine suspend",
+      "check" => "a check with on_failure = \"restart\" kept failing"
     }.freeze
     WITH_REASON = { "machine.stopped" => "stop", "machine.started" => "start", "machine.updated" => "deploy",
                     "machine.rolled_back" => "rollback", "machine.restarted" => "policy",

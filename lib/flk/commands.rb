@@ -278,6 +278,11 @@ module Flk
                          "memory_reserve_mb (unset: not checked): memory kept for the host itself, for a host that is also " \
                          "somebody's desk. flk doctor warns when the memory of the machines that run or should, plus this, is " \
                          "more than the host has; a deploy or flk machine start that would pass it says so and goes on.",
+                         "notify=CMD: a command flk runs (sh -c, in your home directory, 60s at most) when something goes " \
+                         "wrong or recovers, with the event as JSON on stdin (and host) and FLK_EVENT, FLK_APP, FLK_MACHINE, " \
+                         "FLK_DETAIL, FLK_HOST set. notify_events=TYPE,TYPE chooses the events (a type, check.* for a group, " \
+                         "* for all); unset: #{Events::NOTIFY_DEFAULT.join(', ')}. Try it: flk check --test-notify. " \
+                         "Its output and failures are in #{File.join(ROOT, 'notify.log')}.",
                          "Values are written to #{Host::PATH} (created if missing), and checked before the file is " \
                          "replaced (a bad value leaves it unchanged). Run `flk doctor` to verify."] },
                { name: "unset", args: "KEY...",
@@ -362,11 +367,22 @@ module Flk
         opts: [["--all", "Every app's machines"],
                ["-i", "--instance ID", "One machine (default: all of the app's)"],
                ["--host", "The host's own checks (what flk doctor checks), kept and followed the same way"],
-               ["--due", "Only checks with an interval, when their time has come (what #{Checks::TIMER} runs)"], JSON_OPT],
+               ["--due", "Only checks with an interval, when their time has come (what #{Checks::TIMER} runs)"],
+               ["--test-notify", "Run the host's notify command now with a sample event (type notify.test), and say how it went"], JSON_OPT],
         json: true, summary: "Run the [checks] of running machines now and keep what they find (flk status shows it)",
         notes: ["A deploy runs an app's [checks] once. flk check runs them again on the machines that are running, one try each " \
                 "(a failed try is repeated once after 2s), and stores each result per machine: flk status and status --json " \
-                "(checks) show it, with since when. Checks only report: nothing is restarted.",
+                "(checks) show it, with since when. Checks only report, unless one asks for more with on_failure (below).",
+                "A check with on_failure = \"restart\" (and an interval) gets its machine restarted by the scheduled run " \
+                "(--due; never by flk check typed by hand) once it has failed `failures` runs in a row (default 3: about three " \
+                "minutes). Events: check.restart, then machine.stopped and machine.started with reason check. If it still fails " \
+                "after #{Checks::MAX_RESTARTS} restarts flk sends check.gave_up once and leaves the machine running; a pass " \
+                "starts the count again. A restart waits while another flk command (a deploy, a backup) is at work. " \
+                "status --json shows on_failure, failures, failed_runs, restarts and gave_up for such a check; a row of " \
+                "check --json gets action (restarted, gave_up, or why it wasn't restarted).",
+                "The host's notify command (flk config set notify=CMD) is run for check.failed, check.recovered, check.restart, " \
+                "check.gave_up, host.problem, host.recovered and machine.gave_up (or the types in notify_events): flk help host. " \
+                "--test-notify tries it.",
                 "Events go out when a result changes: check.failed (it passed before), check.recovered, and check.passed for " \
                 "the first pass since a boot. A check that keeps failing says so once.",
                 "A check with interval = \"5m\" in flk.toml is run on its own: #{Checks::TIMER} " \

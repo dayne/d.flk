@@ -10,6 +10,8 @@ module Flk
     SLACK = 15        # a timer's minute isn't exact: run a check this early rather than a minute late
     STALE_AFTER = 300 # no --due run for this long: the stored results can't be trusted
     TIMER = "flk-check.timer".freeze
+    FAILURES = 3      # on_failure: failed runs in a row before a restart (a check's `failures`)
+    MAX_RESTARTS = 3  # on_failure: restarts for one failure; then flk gives up until the check passes
 
     module_function
 
@@ -35,6 +37,7 @@ module Flk
         at = now.utc.iso8601
         r = { "ok" => ok, "at" => at, "since" => prev && prev["ok"] == ok ? prev["since"] : at }
         r["detail"] = detail.to_s[0, 300] if detail && !ok
+        r["failed_runs"] = (prev && !prev["ok"] ? prev["failed_runs"].to_i : 0) + 1 unless ok
         all[c["name"]] = r
         Util.write_json(path(m), { "boot" => m.h["started_at"], "checks" => all })
         if ok then prev.nil? ? :passed : (:recovered unless prev["ok"])
@@ -42,6 +45,21 @@ module Flk
         end
       end
     end
+
+    # ---------- on_failure = "restart" ----------
+
+    # What flk did about failing checks: {NAME => {"restarts", "gave_up"}}.
+    # It outlives a boot (the restarts are boots); a check's entry goes
+    # when the check passes again.
+    def acts_path(m) = m.path("check-acts.json")
+
+    def acts(m)
+      Util.read_json(acts_path(m), {})
+    rescue JSON::ParserError, SystemCallError
+      {}
+    end
+
+    def save_acts(m, h) = h.empty? ? FileUtils.rm_f(acts_path(m)) : Util.write_json(acts_path(m), h)
 
     # Whether a --due run tries c now. Only checks with an interval. The
     # first try of a boot waits out the grace_period, so a slow start isn't
@@ -62,10 +80,17 @@ module Flk
     # stopped).
     def summary(m)
       res = m.running? ? results(m) : {}
+      done = acts(m)
       Array(m.config["checks"]).to_h do |c|
         r = res[c["name"]] || {}
-        [c["name"], { "type" => c["type"], "interval" => c["interval"], "ok" => r["ok"], "at" => r["at"],
-                      "since" => r["since"], "detail" => r["detail"] }]
+        h = { "type" => c["type"], "interval" => c["interval"], "ok" => r["ok"], "at" => r["at"],
+              "since" => r["since"], "detail" => r["detail"] }
+        if c["on_failure"]
+          a = done[c["name"]] || {}
+          h.merge!("on_failure" => c["on_failure"], "failures" => c["failures"], "failed_runs" => r["failed_runs"].to_i,
+                   "restarts" => a["restarts"].to_i, "gave_up" => a["gave_up"] == true)
+        end
+        [c["name"], h]
       end
     end
 

@@ -26,6 +26,27 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- A check can restart its machine: `on_failure = "restart"` on a check
+  with an `interval`, and `failures = N` (default 3). The scheduled
+  run (`flk-check.timer`) restarts the machine once the check has
+  failed that many runs in a row, at most 3 times; then it sends
+  `check.gave_up` and leaves the machine running until the check
+  passes again. `flk check` typed by hand restarts nothing. New
+  events `check.restart` and `check.gave_up`; `machine.stopped` and
+  `machine.started` carry reason `check`. A check with the key has
+  `on_failure`, `failures`, `failed_runs`, `restarts` and `gave_up` in
+  `status --json`, and a row of `check --json` may have `action`.
+- A notify command for the host: `flk config set notify=CMD` runs CMD
+  when a check fails or recovers, a machine is restarted for its check
+  or given up on, a host check starts or stops warning, or the restart
+  policy gives up on a machine. The event is JSON on stdin (with
+  `host`), and `FLK_EVENT`, `FLK_APP`, `FLK_MACHINE`, `FLK_DETAIL`,
+  `FLK_HOST` are set. `notify_events` chooses other events;
+  `flk check --test-notify` tries the command. Its output is in
+  `notify.log` in flk's state dir.
+
 ## 0.21.0 (2026-12-22)
 
 Added:

@@ -99,6 +99,52 @@ test_follow_says_where_live_begins() {
   ruby -I"$FLK_SRC/lib" -rflk -e 'exit(Flk::Events::TYPES.key?(Flk::Events::LIVE) ? 1 : 0)' || fail "follow.live is an event type"
 }
 
+# The host's notify command: run for the events that mean trouble (or
+# the ones notify_events lists), the event on stdin, never in the way.
+test_the_notify_command_is_told() {
+  mkdir -p "$EH"
+  local h="$WORK/host-07-$RUN_ID.toml" got="$EH/got" out
+  n() { FLK_HOST_CONFIG="$h" "$@"; }
+  lines() { wc -l <"$got" 2>/dev/null || echo 0; }
+  printf 'name = "desk"\nnotify = '"'"'cat >>%s; echo " $FLK_EVENT $FLK_APP $FLK_MACHINE $FLK_HOST [$FLK_DETAIL]" >>%s'"'"'\n' "$got" "$got" >"$h"
+  n emit check.failed nfy "port: no answer"
+  wait_until 5 grep -q "check.failed nfy m1 desk \[port: no answer\]" "$got" || fail "the command wasn't run: $(cat "$got" 2>/dev/null)"
+  assert_eq "check.failed nfy desk 3" "$(head -1 "$got" | ruby -rjson -e 'e = JSON.parse($stdin.read[/\{.*\}/]); puts e.values_at("type", "app", "host", "release").join(" ")')" "the event on stdin, with host"
+  n emit machine.started nfy "booted"; n emit backup.succeeded nfy
+  n emit host.problem nfy "disk"
+  wait_until 5 grep -q "host.problem" "$got" || fail "host.problem wasn't told"
+  assert_eq 2 "$(lines)" "machine.started and backup.succeeded aren't told by default"
+  # notify_events chooses: a group and one type
+  n "$FLK_BIN" config set 'notify_events=machine.*,backup.failed' >/dev/null || fail "config set notify_events"
+  n emit check.failed nfy "again"; n emit machine.started nfy "booted"; n emit backup.failed nfy "no room"
+  wait_until 5 grep -q "backup.failed" "$got" || fail "backup.failed wasn't told"
+  assert_eq 4 "$(lines)" "only what notify_events lists: $(cat "$got")"
+  out=$(n "$FLK_BIN" config set notify_events=check.fialed 2>&1) && fail "a mistyped event type was set"
+  assert_contains "$out" "notify_events lists event types"
+  # a command that fails or hangs doesn't hold flk up, and leaves a line
+  n "$FLK_BIN" config set 'notify=sleep 30; exit 3' notify_events='*' >/dev/null
+  local t0=$SECONDS; n emit machine.started nfy "booted"
+  ((SECONDS - t0 < 5)) || fail "emit waited for the notify command"
+  n "$FLK_BIN" config set 'notify=echo oops; exit 3' >/dev/null
+  n emit machine.stopped nfy
+  wait_until 5 grep -q "notify for machine.stopped nfy: exit 3" "$EH/notify.log" || fail "no line for a failed command: $(cat "$EH/notify.log" 2>/dev/null)"
+  # --test-notify runs it now and says how it went
+  out=$(n ev check --test-notify 2>&1) && fail "--test-notify passed a failing command"
+  assert_contains "$out" "oops"
+  assert_contains "$out" "the notify command exited 3"
+  n "$FLK_BIN" config set 'notify=cat; echo " as $FLK_EVENT"' >/dev/null
+  out=$(n ev check --test-notify) || fail "--test-notify: $out"
+  assert_contains "$out" '"type":"notify.test"'
+  assert_contains "$out" "as notify.test"
+  assert_contains "$out" "The notify command exited 0. It is run for: *"
+  [[ $(ev events --all --json -n 1000) != *notify.test* ]] || fail "the test event was stored"
+  n "$FLK_BIN" config unset notify notify_events >/dev/null
+  out=$(n ev check --test-notify 2>&1) && fail "--test-notify without a command"
+  assert_contains "$out" "no notify command is set"
+  pkill -f "sleep 30; exit 3" 2>/dev/null || true
+  rm -f "$h"
+}
+
 # minecraft.flk #12: stop-all stops its machines in a thread each, and
 # the reason is theirs: the first one done doesn't take it from the rest.
 test_reason_is_kept_per_thread() {

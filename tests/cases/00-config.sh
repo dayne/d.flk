@@ -472,6 +472,33 @@ test_check_interval() {
   done
 }
 
+# A check that restarts its machine: on_failure and failures.
+test_check_on_failure() {
+  stage_app hello
+  toml_append '' '[checks.up]' '  port = 80' '  interval = "1m"' '  on_failure = "restart"' \
+    '' '[checks.well]' '  type = "exec"' '  command = "true"' '  interval = "1m"' '  on_failure = "restart"' '  failures = 5' \
+    '' '[checks.plain]' '  port = 81' '  interval = "1m"'
+  local cfg; cfg=$(config 2>&1) || fail "config show failed: $cfg"
+  assert_eq "restart 3" "$(json_get machine_config.checks.0.on_failure <<<"$cfg") $(json_get machine_config.checks.0.failures <<<"$cfg")" "the default count"
+  assert_eq 5 "$(json_get machine_config.checks.1.failures <<<"$cfg")"
+  assert_eq "null null" "$(json_get machine_config.checks.2.on_failure <<<"$cfg") $(json_get machine_config.checks.2.failures <<<"$cfg")" "a check that only reports"
+  [[ $cfg != *"unknown key"* ]] || fail "on_failure warns: $cfg"
+  local lines want out
+  while IFS='|' read -r lines want; do
+    stage_app hello
+    # shellcheck disable=SC2086
+    eval "toml_append '' '[checks.c]' $lines"
+    out=$(config 2>&1) && fail "config show accepted: $lines"
+    assert_contains "$out" "check c: $want"
+  done <<'EOF'
+'  port = 80' '  interval = "1m"' '  on_failure = "stop"'|on_failure must be "restart"
+'  port = 80' '  on_failure = "restart"'|on_failure needs an interval
+'  type = "log"' '  match = "x"' '  interval = "1m"' '  on_failure = "restart"'|on_failure doesn't go with type = "log"
+'  port = 80' '  interval = "1m"' '  on_failure = "restart"' '  failures = 0'|failures must be a whole number from 1 to 100
+'  port = 80' '  interval = "1m"' '  failures = 2'|failures goes with on_failure
+EOF
+}
+
 # [flk] log_max_mb (enshrouded BUGS #3): an app's own limit for its
 # machines' console.log, kept in each machine's config. Without it the
 # host's FLK_LOG_MAX_MB applies (default 10).
