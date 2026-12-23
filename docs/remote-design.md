@@ -4,7 +4,7 @@
 0.8.0), with
 `[flk] host` in flk.toml as Dayne asked, so the host needn't be named on
 every command. "As built" below says what exists and where it differs
-from the plan under it. R4 and R5 are not built.** Dayne set flk up on a
+from the plan under it. R4 is built, R5 is not.** Dayne set flk up on a
 second machine, `nexus`, and wants to write a new game server
 (`~/spaceengineers.flk`, Space Engineers) on mud and run it on nexus,
 which has the memory for it. This is flk's side of that: deploying to
@@ -123,9 +123,10 @@ flk.toml in the checkout.
 
 - R4, files across hosts: `flk files cp` with a local side is built
   (2026-12-22, spaceengineers #5: a tar stream over the ssh, to the
-  peer's hidden `files receive` / `files send`); `volumes restore
-  --from` a local file is not. R5, one list and one event stream over
-  both.
+  peer's hidden `files receive` / `files send`), and so is `volumes restore
+  NAME --from FILE` (2026-12-22: a sparse tar stream to the peer's
+  hidden `volumes receive`). R5, one list and one event stream over
+  both, is not.
 - `flk logs`, `status` and the rest pay one ssh connection each (about
   0.4s to nexus). ssh's own `ControlMaster` in `~/.ssh/config` removes
   most of it; flk doesn't set it up.
@@ -247,8 +248,9 @@ host that doesn't use it.
   doesn't have fails there with that flk's own message.
 - **Refused with `-H`:** `setup`, anything that needs root, `proxy`
   (it would listen on the wrong host; later), and commands that read
-  local files other than the app directory (`volumes restore --from
-  FILE`, `files cp` with a local side) until R4.
+  local files other than the app directory, until R4 (built since:
+  `files cp` with a local side and `volumes restore --from FILE` send
+  the file).
 - The app is named by `-a`, or by `app =` in `./flk.toml` as now: in an
   app directory on mud, `flk -H nexus status` means that app on nexus.
 

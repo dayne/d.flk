@@ -60,6 +60,14 @@ workflow in its header), and the app's owner confirms. Last checked
 | minecraft #8 | Huge pages: fixed in 553b1a3; move to Resolved once a pool is tested | Machines |
 | enshrouded #5 | Dedicate a host address to one machine (all its traffic in, its traffic out as that address) | Not needed now (enshrouded, 2026-11-15: the relay was the player's own firewall); a low-priority idea, notes in `docs/dedicated-address-notes.md` (LAN addresses) |
 
+- [x] **`volumes restore --from FILE`, also across hosts** (the last
+  part of R4; Dayne, 2026-12-22). Built 2026-12-22 on branch
+  `restore-from`, not merged: an image file as the backup, over the
+  volume or `--as NEW`; for an app on a peer the file is on the host
+  typed at and crosses as a sparse tar stream to the peer's hidden
+  `volumes receive`. Additive, to tell lazyflk: the `--from FILE`
+  option.
+
 ## Reliability (PLAN.md R1)
 
 Decided with Dayne on 2026-11-04. Each fix lands with the test its report

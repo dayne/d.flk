@@ -591,6 +591,8 @@ module Flk
                                 "names are lowercase letters, digits and underscores (e.g. world_restored)"],
                    ["--path FILE", "With --as: create the new volume's image at FILE (flk never deletes it)"],
                    ["--from-app APP", "Take the backup from APP's volume NAME, as a new volume of this app (named NAME, or --as NEW)"],
+                   ["--from FILE", "Restore the image file FILE instead of a backup in the backup dir (a copy kept elsewhere); " \
+                                   "for an app on another host, a file on this host"],
                    ["--discard-previous", "Restore nothing: delete the images earlier restores of this volume kept aside (FILE.before-restore-TIME)"]],
             summary: "Replace a volume's data with a backup (default: the latest); its machine must be stopped",
             notes: ["BACKUP is a file name from flk volumes backups, or part of it (e.g. its date). " \
@@ -604,7 +606,18 @@ module Flk
                     "copies APP's backup of NAME into a new volume of TRIAL (named NAME unless --as), on the same host. " \
                     "Nothing of APP is stopped or changed, APP may be an app that's gone, and the volume is TRIAL's own: " \
                     "flk apps destroy TRIAL removes it. For a restore drill: a trial app whose [[mounts]] source is that name, " \
-                    "this command, then flk deploy."] },
+                    "this command, then flk deploy.",
+                    "--from FILE restores an ext4 image from anywhere: a copy at backup_copy_to, a backup made on another host. " \
+                    "It is copied (FILE stays), its journal is replayed if it was taken from a running machine, and an image " \
+                    "e2fsck can't repair is refused before the volume changes. With --as NEW it becomes a new volume. " \
+                    "For an app on another host ([flk] host, -H) FILE is on this host and crosses over ssh " \
+                    "(sparse: only the blocks in use are sent)."] },
+          { name: "receive", args: "ID|NAME", hidden: true,
+            opts: [["--from LABEL", "What the image is called in messages (HOST:FILE)"],
+                   ["--bytes N", "Space the image takes, checked before any of it is read"],
+                   ["--as NEW", "Restore into a new volume NEW"], ["--path FILE", "With --as: the new volume's image"]],
+            summary: "Restore the one image of a tar stream on stdin " \
+                     "(the far end of volumes restore --from on another host; run by flk itself)" },
           { name: "verify", args: "[ID|NAME...]",
             opts: [BACKUP_TO_OPT, ["--backup BACKUP", "Which backup (default: the latest); part of its file name works"],
                    ["--all", "Every backup of each volume"], JSON_OPT],

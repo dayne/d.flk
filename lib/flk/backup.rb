@@ -320,7 +320,7 @@ module Flk
               when 1, 2 then out.scan(/\? yes/).size > out.scan(UNJOURNALED).size ? "repaired" : "clean"
               else "errors"
               end
-      File.write(path.sub(/\.ext4\z/, ".fsck.log"), out) unless state == "clean"
+      File.write(log_path(path, "fsck"), out) unless state == "clean"
       drop_cache(path)
       [state, replayed]
     end
@@ -329,6 +329,13 @@ module Flk
     # ext4 keeps them in memory, so any copy of one has them off. Fixing
     # them is part of a normal recovery, not a repair.
     UNJOURNALED = /^Free (?:blocks|inodes) count wrong \(\d+, counted=\d+\)\./
+
+    # Where a check's output is kept: beside the image, never over it
+    # (an image whose name doesn't end in .ext4).
+    def log_path(path, kind) = "#{path.delete_suffix('.ext4')}.#{kind}.log"
+
+    # An ext4 image, by its superblock's magic number.
+    def ext4?(path) = File.binread(path, 2, 1080) == "\x53\xEF".b
 
     def needs_recovery?(path)
       bin = Util.which("dumpe2fs") || %w[/usr/sbin/dumpe2fs /sbin/dumpe2fs].find { File.executable?(_1) } or return false
@@ -376,7 +383,7 @@ module Flk
       bin = Util.which("e2fsck") || %w[/usr/sbin/e2fsck /sbin/e2fsck].find { File.executable?(_1) }
       return "unchecked" unless bin
       out, st = Open3.capture2e(bin, "-fn", path)
-      File.write(path.sub(/\.ext4\z/, ".verify.log"), out) unless st.success?
+      File.write(log_path(path, "verify"), out) unless st.success?
       drop_cache(path)
       st.success? ? "clean" : "errors"
     end
