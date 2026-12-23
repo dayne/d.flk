@@ -578,8 +578,13 @@ module Flk
                     "resume when cut off, and run at idle I/O priority.",
                     "Each backup records its copies (copies in flk volumes backups --json); " \
                     "flk doctor warns when the newest copy is older than backup_copy_warn_days (8)."] },
-          { name: "backups", args: "[ID|NAME...]", opts: [BACKUP_TO_OPT, JSON_OPT], json: true,
-            summary: "List a volume's backups (default: all of the app's volumes), newest first" },
+          { name: "backups", args: "[ID|NAME...]",
+            opts: [BACKUP_TO_OPT, ["--all", "Every app's volumes (no -a needed)"],
+                   ["--latest", "Only each volume's newest backup"], JSON_OPT], json: true,
+            summary: "List a volume's backups (default: all of the app's volumes), newest first",
+            notes: ["--json: one row per backup, with app and volume. --all --latest --json is every volume's newest backup " \
+                    "on this host in one call, for a tool that watches them (a volume without a backup has no row: " \
+                    "flk volumes list names the volumes)."] },
           { name: "restore", args: "ID|NAME [BACKUP]",
             opts: [BACKUP_TO_OPT,
                    ["--as NEW", "Restore into a new volume NEW instead (no stop, the volume is untouched); " \

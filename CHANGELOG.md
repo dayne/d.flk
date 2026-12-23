@@ -26,6 +26,14 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `flk volumes backups --all`: every app's backups in one call, and
+  `--latest`: only each volume's newest (asked by mud's host session
+  and lazyflk). `flk volumes backups --all --latest --json` is 0.17s
+  on mud where one call per app was 0.17s each. Every row of
+  `volumes backups --json` now has `app`.
+
 ## 0.18.1 (2026-12-22)
 
 Fixed:

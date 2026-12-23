@@ -649,3 +649,21 @@ test_tier_numbers_are_checked() {
   sed -i '/^\[flk.backup\]/,$d' "$APP_DIR/flk.toml"
   assert_contains "$out" "keep_daily and keep_weekly must be numbers"
 }
+
+# mud's host session and lazyflk: every app's backups in one call, and
+# only the newest of each volume.
+test_backups_of_every_app_in_one_call() {
+  flk volumes create allv >/dev/null; flk volumes backup allv >/dev/null || fail "backup"
+  sleep 1; flk volumes backup allv >/dev/null || fail "second backup"
+  local mine all; mine=$(flk volumes backups --json); all=$("$FLK_BIN" volumes backups --all --json) || fail "--all"
+  assert_eq true "$(ruby -rjson -e 'mine, all = ARGV.first(2).map { JSON.parse(_1) }
+    puts mine.all? { _1["app"] == ARGV[2] } && all.select { _1["app"] == ARGV[2] } == mine && mine.size >= 2' "$mine" "$all" "$APP")" "--all holds this app's rows, with app"
+  assert_eq "1 true" "$("$FLK_BIN" volumes backups --all --latest --json | ruby -rjson -e 'r = JSON.parse($stdin.read).select { _1["app"] == ARGV[0] && _1["volume"] == "allv" }
+    puts "#{r.size} #{r[0]["file"] == ARGV[1]}"' "$APP" "$(flk volumes backups allv --json | json_get 0.file)")" "--latest: the newest of each volume"
+  assert_eq 1 "$(flk volumes backups allv --latest --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')" "--latest for one volume"
+  assert_contains "$("$FLK_BIN" volumes backups --all --latest | head -n 1)" "APP " "the table names the app"
+  local out; out=$("$FLK_BIN" volumes backups --all allv 2>&1) && fail "--all with a volume name"
+  assert_contains "$out" "takes no volume names"
+  out=$("$FLK_BIN" -a "$APP" volumes backups --all 2>&1) && fail "--all with -a"
+  assert_contains "$out" "--all and -a don't go together"
+}
