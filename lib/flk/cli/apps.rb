@@ -52,6 +52,9 @@ module Flk
                    else "#{check_result_text(r)}#{", checked #{Util.ago(r['at'])}" unless r['type'] == 'log' && r['ok']}"
                    end
           every = r["interval"] && ((r["interval"] % 60).zero? ? "#{r['interval'] / 60}m" : "#{r['interval']}s")
+          if r["gave_up"] then result += " · still failing after #{r['restarts']} restarts: left running"
+          elsif r["on_failure"] then result += " · restarts the machine after #{r['failures']} failed runs#{" (#{r['restarts']} so far)" if r['restarts'].positive?}"
+          end
           [m.id, name, check_what(c), every || "deploys only", result]
         end
       end

@@ -11,6 +11,7 @@ module Flk
       raise Error, "--all and -a don't go together" if o[:all] && @app_name
       raise Error, "-i names one app's machine: leave out --all" if o[:all] && o[:instance]
       raise Error, "--host checks the host, not machines: leave out -a, -i and --all" if o[:host] && (@app_name || o[:instance] || o[:all])
+      return check_test_notify(o) if o[:test_notify]
       started = Time.now
       ms = if o[:host] then []
            elsif o[:all] then App.all.flat_map(&:machines)
@@ -99,6 +100,7 @@ module Flk
 
     # One line per check: what it found, and since when.
     def check_result_text(r)
+      return "#{check_result_text(r.except('action'))} · #{r['action'] == 'gave_up' ? 'restarts used up: left running' : r['action']}" if r["action"]
       return "– #{r['skipped']}" if r["skipped"]
       for_how_long = Util.ago(r["since"]).delete_suffix(" ago")
       if r["ok"]
@@ -107,6 +109,69 @@ module Flk
       else
         "#{Util.red('✘')} failing#{" for #{for_how_long}" unless r['changed'] == 'failed'}#{": #{r['detail']}" if r['detail']}"
       end
+    end
+
+    # --test-notify: the host's notify command, run now with a sample
+    # event, so it can be tried without waiting for something to fail.
+    def check_test_notify(o)
+      raise Error, "--test-notify runs the notify command and nothing else: leave out the other options" if o.except(:test_notify).any? || @app_name
+      cmd = Host.settings["notify"] or
+        raise Error.new("no notify command is set on this host", next_steps: ["flk config set notify=/path/to/command   (flk help host)"])
+      ev = { "at" => Time.now.utc.iso8601(3), "app" => nil, "machine" => nil, "type" => "notify.test",
+             "detail" => "a test from flk check --test-notify: nothing is wrong" }
+      puts "==> Running: #{cmd}"
+      code, out = Events.notify(ev, wait: true)
+      puts out unless out.empty?
+      raise Error, "the notify command exited #{code}#{' (no answer in 60s)' if code == 124}" unless code.zero?
+      puts "The notify command exited 0. It is run for: #{(Host.settings['notify_events'] || Events::NOTIFY_DEFAULT).join(', ')}"
+    end
+
+    # on_failure = "restart" (a scheduled run only): what to do about a
+    # check that was just recorded as failing. :restart once it has failed
+    # `failures` runs in a row; after MAX_RESTARTS of those, :gave_up, said
+    # once. A passing check forgets all of it.
+    def check_act(m, c, result, acts)
+      return acts.delete(c["name"]) && nil if result["ok"]
+      a = acts[c["name"]] ||= { "restarts" => 0 }
+      return nil if a["gave_up"] || result["failed_runs"].to_i < c["failures"]
+      return :restart if a["restarts"] < Checks::MAX_RESTARTS
+      a["gave_up"] = true
+      Events.machine("check.gave_up", m, "#{c['name']} (#{check_what(c)}) still fails after #{a['restarts']} restarts: " \
+                                         "flk leaves the machine running and restarts it no more until the check passes",
+                     fields: { "check" => c["name"], "restarts" => a["restarts"] })
+      :gave_up
+    end
+
+    # The restart itself, once for the machine however many checks ask.
+    # Not while another flk command holds the lock (a deploy, a backup):
+    # the next run asks again. What it prints goes to stderr, so --json
+    # stays JSON. Returns a word for the rows: restarted, or why not.
+    def check_restart(m, cs, acts)
+      out = $stdout
+      done = Util.with_lock(wait: false) do
+        now = m.app.machines.find { _1.id == m.id }
+        next "the machine was stopped or restarted meanwhile" unless now&.running? && now.h["started_at"] == m.h["started_at"]
+        cs.each do |c|
+          a = acts[c["name"]]
+          a["restarts"] += 1
+          Events.machine("check.restart", m, "#{c['name']} (#{check_what(c)}) failed #{c['failures']} runs in a row: restarting the machine " \
+                                             "(restart #{a['restarts']} of #{Checks::MAX_RESTARTS})",
+                         fields: { "check" => c["name"], "failed_runs" => c["failures"], "restart" => a["restarts"], "of" => Checks::MAX_RESTARTS })
+        end
+        Checks.save_acts(m, acts)
+        $stdout = $stderr
+        Events.because("check") do
+          VM.stop(now)
+          boot(now, "Machine #{now.id} [#{now.name}] restarted (check #{cs.map { _1['name'] }.join(', ')} kept failing)")
+        end
+        "restarted"
+      end
+      done == :busy ? "not restarted now: another flk command is at work" : done
+    rescue Error, SystemCallError => e
+      warn "flk: restarting #{m.id} for its failing check: #{e.message}"
+      "restart failed: #{e.message}"
+    ensure
+      $stdout = out
     end
 
     # Runs a machine's checks once (due: only those whose interval has come)
@@ -123,7 +188,10 @@ module Flk
       end
       boot = m.h["started_at"]
       booted = (Time.parse(boot.to_s) rescue Time.at(0))
-      cs.filter_map do |c|
+      acts = Checks.acts(m)
+      was = Marshal.load(Marshal.dump(acts))
+      restart = []
+      rows = cs.filter_map do |c|
         prev = Checks.results(m)[c["name"]]
         next if due && !Checks.due?(c, prev, booted)
         next row[c, prev.merge("changed" => nil)] if c["type"] == "log" && prev && prev["ok"] # a fact of this boot
@@ -141,8 +209,17 @@ module Flk
         end
         change = Checks.record(m, c, ok, detail)
         check_event(m, c, change, prev, detail)
-        row[c, Checks.results(m)[c["name"]].to_h.merge("changed" => change&.to_s)]
+        now = Checks.results(m)[c["name"]].to_h
+        act = (check_act(m, c, now, acts) if c["on_failure"] && due)
+        restart << c if act == :restart
+        row[c, now.merge("changed" => change&.to_s).merge(act ? { "action" => act.to_s } : {})]
       end
+      Checks.save_acts(m, acts) if acts != was
+      unless restart.empty?
+        did = check_restart(m, restart, acts)
+        rows.each { _1["action"] = did if _1["action"] == "restart" }
+      end
+      rows
     end
 
     # One try; a failure is tried once more after 2s, so one slow answer

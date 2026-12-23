@@ -224,8 +224,19 @@ To ask whether this flk has a setting, look for its `key` (such as
   (from `setup-host.sh`) runs the ones with an interval, at most once a
   minute. Each machine keeps its last results (`flk status`, `checks` in
   `status --json`), and a change is an event (`check.failed`,
-  `check.recovered`). Checks report and never restart anything. A `log`
+  `check.recovered`). A `log`
   check that has passed stays passed until the next boot.
+
+  Checks report and restart nothing, unless one asks: `on_failure =
+  "restart"` (flk only; needs an `interval`, not for `log`) has the timer
+  restart the machine once the check has failed `failures` runs in a row
+  (default 3; a failing check is tried every minute, so about three
+  minutes). Events: `check.restart`, then `machine.stopped` and
+  `machine.started` with reason `check`. If it still fails after 3
+  restarts, flk sends `check.gave_up` once and leaves the machine
+  running; a pass starts the count again. `flk check` typed by hand
+  never restarts anything. Players are disconnected by a restart: give
+  the key to a check that only fails when the app is really stuck.
 - `[deploy] preflight = "CMD"` (flk only): a host command `flk deploy`
   runs first, in the config's directory, with `FLK_APP` and `FLK_RELEASE`
   (the version this deploy will make). A non-zero exit stops the deploy

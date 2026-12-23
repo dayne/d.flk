@@ -56,6 +56,42 @@ sends its event, when the volume mounted there is 90% full, while there
 is still time to grow it (`flk volumes extend`, or `flk machine extend`
 for `/`).
 
+**A check that restarts.** By default checks only report. A check with
+`on_failure = "restart"` has the timer restart its machine once it has
+failed 3 scheduled runs in a row (`failures = N` changes that):
+
+    [checks.answers]
+      type = "tcp"
+      port = 25565
+      interval = "1m"
+      on_failure = "restart"     # after 3 failed runs: about 3 minutes
+      failures = 3
+
+After 3 restarts that didn't help, flk stops restarting, sends
+`check.gave_up` and leaves the machine as it is until the check passes
+again. `flk status` shows the count; `flk events` has `check.restart`
+for each one. A restart waits while a deploy or a backup is at work,
+and `flk check` typed by hand never restarts anything.
+
+**Being told.** `flk config set notify=/path/to/command` names a
+command the host runs when something goes wrong or recovers: a check
+fails or recovers, a machine is restarted for its check or given up on,
+a host check starts or stops warning, the restart policy gives up on a
+machine. It gets the event as JSON on stdin (as in `flk events --json`,
+plus `host`) and `FLK_EVENT`, `FLK_APP`, `FLK_MACHINE`, `FLK_DETAIL`
+and `FLK_HOST` in its environment:
+
+    #!/bin/sh
+    # ~/bin/flk-alert: one line to ntfy
+    curl -s -d "$FLK_HOST: $FLK_EVENT $FLK_APP $FLK_DETAIL" https://ntfy.example/flk
+
+`flk check --test-notify` runs it now with a sample event (`type`
+`notify.test`) and shows what it printed. `notify_events` chooses other
+events (`flk config set notify_events=check.*,backup.failed`; `*` is
+every event). The command runs on its own, for 60s at most, and never
+holds up or fails the flk command that sent the event; its output and
+a line for each failure are in `~/.local/share/flk/notify.log`.
+
 The same timer watches the host: every 5 minutes it runs what
 `flk doctor` checks (the bridge and units, the port helper, room on the
 disks under flk's state and volumes, backups and their copies) and keeps

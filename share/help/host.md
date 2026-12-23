@@ -23,7 +23,9 @@ with `--user YOU`; `flk doctor` prints the whole command):
   `flk check --all --due`: the health checks that have an `interval` and
   are due, and every 5 minutes the host's own checks (what `flk doctor`
   checks; `host.problem` and `host.recovered` events when one changes).
-  It never touches a machine: checks only report (`flk help operate`).
+  It touches a machine only for a check that asks for it
+  (`on_failure = "restart"`); otherwise checks only report. The host's
+  `notify` command is told about failures (`flk help operate`).
 
 `flk doctor` checks they're installed and current; after updating flk,
 re-run `setup-host.sh` when it says so (it doesn't stop machines).

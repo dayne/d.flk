@@ -5,14 +5,45 @@ since a4654bc): `flk check`, the results in `flk status`, the change
 events, `interval` with `--due`, and `flk-check.timer`. Step 3, host
 checks, is built too (2026-11-22). What was built and what was decided
 on the way is under "As built" below. Of the per-machine watches, disk
-fill is built as a check type (`type = "disk"`, 2026-11-22). Not built:
-memory in the guest and restart loops, acting on a failure, a notify
-hook, the MQTT bridge.** Drafted 2026-11-11. Decided with Dayne that day: checks report
+fill is built as a check type (`type = "disk"`, 2026-11-22). Acting on a
+failure (`on_failure = "restart"`) and the host's notify command are
+built (2026-12-22, "As built: restart and notify" below). Not built:
+memory in the guest and restart loops, the MQTT bridge.** Drafted 2026-11-11. Decided with Dayne that day: checks report
 and don't act; the MQTT bridge waits until its purpose is clearer. M6
 step 3 built the check kinds that run at deploy (`exec`, `udp`,
 `[deploy] preflight`); this is the part after that: who runs checks while
 the apps run, what else it watches, and how lazyflk, gamebus and MQTT
 read the results.
+
+## As built: restart and notify (2026-12-22)
+
+Decided with Dayne that day: restart after 3 failed runs in a row, give
+up after 3 restarts, and a host-wide notify command for problem events.
+
+- **`on_failure = "restart"`** on a check with an `interval` (not
+  `log`), with `failures = N` (default 3). Each recorded failure counts
+  in the result (`failed_runs`, this boot). Only the scheduled run
+  (`flk check --due`) acts: a person typing `flk check` never restarts
+  a machine. The restart is `VM.stop` and a boot under flk's lock,
+  taken without waiting: while a deploy or a backup holds it, the next
+  minute asks again. Events: `check.restart` (fields `check`,
+  `failed_runs`, `restart`, `of`), then the machine's own with reason
+  `check`.
+- **The limit** lives beside the results in `machines/ID/check-acts.json`
+  (`{NAME: {restarts, gave_up}}`), because results belong to one boot
+  and the restarts are boots. After 3 restarts the next time the count
+  is reached sends `check.gave_up` once; a pass removes the entry.
+  After a restart the check waits out its `grace_period` again, so
+  three restarts take at least 3 x (grace + failures minutes).
+- **`notify = "CMD"`** and `notify_events` in host.toml. `Events.emit`
+  starts the command detached (its own process group, `timeout 60`),
+  the event as JSON on stdin with `host` added; output and a line per
+  failure go to `STATE/notify.log` (emptied past 1MB). Default types:
+  check.failed, check.recovered, check.restart, check.gave_up,
+  host.problem, host.recovered, machine.gave_up. `flk check
+  --test-notify` runs it in the foreground with a `notify.test` event
+  (never stored, not an event type). Per-app hooks were not built
+  (Dayne: host-wide only).
 
 ## As built (2026-11-20)
 

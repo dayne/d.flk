@@ -283,6 +283,21 @@ module Flk
         raise Error, "check #{name}: interval must be at least 1s" unless every.positive?
         spec["interval"] = every
       end
+      # acting on a failure: flk check --due restarts the machine once the
+      # check has failed `failures` runs in a row (lib/flk/checks.rb)
+      if h.key?("on_failure")
+        raise Error, "check #{name}: on_failure must be \"restart\" (got '#{h['on_failure']}')" unless h["on_failure"] == "restart"
+        unless spec["interval"]
+          raise Error, "check #{name}: on_failure needs an interval (a check that only deploys run is never seen failing later)"
+        end
+        raise Error, "check #{name}: on_failure doesn't go with type = \"log\" (a line found once stays found)" if type == "log"
+        n = h.fetch("failures", Checks::FAILURES)
+        raise Error, "check #{name}: failures must be a whole number from 1 to 100 (got '#{n}')" unless n.is_a?(Integer) && (1..100).cover?(n)
+        spec["on_failure"] = "restart"
+        spec["failures"] = n
+      elsif h.key?("failures")
+        raise Error, "check #{name}: failures goes with on_failure = \"restart\""
+      end
       case type
       when "log"
         spec["match"] = check_regex(name, h["match"] || raise(Error, "check #{name}: type = \"log\" needs match = \"REGEX\""))
@@ -572,6 +587,11 @@ module Flk
   #                                       # deploys and machine start warn when the
   #                                       # machines' memory plus this is more than
   #                                       # the host has (unset: not checked)
+  #   notify = "/usr/local/bin/alert"     # a command run when something goes wrong
+  #                                       # or recovers: the event as JSON on stdin
+  #   notify_events = ["check.*"]         # which events (default: failing and
+  #                                       # recovering checks, host problems, a
+  #                                       # machine that stopped being restarted)
   #   name = "mud"                        # this host's name among flk hosts
   #                                       # (default: the hostname); an app whose
   #                                       # [flk] host says it runs here
@@ -586,7 +606,8 @@ module Flk
     PATH = ENV["FLK_HOST_CONFIG"] || HOST_FILE
     KEEP_TIERS = %w[backup_keep_daily backup_keep_weekly backup_copy_keep_daily backup_copy_keep_weekly].freeze
     KEYS = (%w[backup_dir backup_keep address bind backup_copy_to backup_copy_keep backup_copy_warn_days
-               backup_warn_days disk_warn_percent image_store_warn_gb memory_reserve_mb name peers] + KEEP_TIERS).freeze
+               backup_warn_days disk_warn_percent image_store_warn_gb memory_reserve_mb name notify notify_events
+               peers] + KEEP_TIERS).freeze
     NUMBERS = { "disk_warn_percent" => 1..100, "backup_warn_days" => 1..3650, "image_store_warn_gb" => 1..100_000,
                 "memory_reserve_mb" => 1..16_000_000 }.merge(KEEP_TIERS.to_h { [_1, 0..3650] }).freeze
     # What each setting holds: string, number (a whole one), list (one
@@ -596,7 +617,7 @@ module Flk
     TYPES = { "backup_dir" => "string", "backup_keep" => "number", "address" => "string", "bind" => "list",
               "backup_copy_to" => "string", "backup_copy_keep" => "number", "backup_copy_warn_days" => "number",
               "backup_warn_days" => "number", "disk_warn_percent" => "number", "image_store_warn_gb" => "number", "memory_reserve_mb" => "number",
-              "name" => "string", "peers" => "table" }.merge(KEEP_TIERS.to_h { [_1, "number"] }).freeze
+              "name" => "string", "notify" => "string", "notify_events" => "list", "peers" => "table" }.merge(KEEP_TIERS.to_h { [_1, "number"] }).freeze
     SETTABLE = KEYS.reject { TYPES[_1] == "table" }.freeze
     TABLES = (KEYS - SETTABLE).freeze
 
@@ -622,6 +643,15 @@ module Flk
       raise Error, "#{path}: name is a host name (got '#{h['name']}')" unless h["name"].nil? || h["name"].to_s.match?(Peer::NAME)
       unless h["peers"].nil? || (h["peers"].is_a?(Hash) && h["peers"].all? { |k, v| k.match?(Peer::NAME) && v.to_s.match?(Peer::NAME) })
         raise Error, "#{path}: [peers] lists other flk hosts as name = \"ssh destination\""
+      end
+      raise Error, "#{path}: notify is a command (a string)" unless h["notify"].nil? || (h["notify"].is_a?(String) && !h["notify"].strip.empty?)
+      if h.key?("notify_events")
+        h["notify_events"] = Array(h["notify_events"])
+        bad = h["notify_events"].reject { Events.pattern?(_1) }
+        unless bad.empty?
+          raise Error, "#{path}: notify_events lists event types (flk help events), \"check.*\" for a group or \"*\" for all " \
+                       "(got #{bad.map { "'#{_1}'" }.join(', ')})"
+        end
       end
       NUMBERS.each do |key, range|
         next if h[key].nil? || (h[key].is_a?(Integer) && range.cover?(h[key]))

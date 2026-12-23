@@ -92,6 +92,8 @@ module Flk
       ["check", "timeout", "duration", nil, "exec and disk (default 10) and udp (default 2): seconds per try."],
       ["check", "max_percent", "integer", 90, "disk: fails when the filesystem holding path is this full or more.", :flk],
       ["check", "interval", "duration", nil, "Also try it this often while the machine runs (the flk-check timer, once a minute at most); results in flk status. Unset: only deploys run it."],
+      ["check", "on_failure", "string", nil, "\"restart\": the flk-check timer restarts the machine once this check has failed `failures` runs in a row; at most 3 restarts until it passes again. Needs an interval. Unset: checks only report.", :flk],
+      ["check", "failures", "integer", 3, "With on_failure: how many scheduled runs in a row the check must fail first (a failing check is tried every minute).", :flk],
       ["check", "match", "regex", nil, "log: a console line since boot must match.", :flk],
       ["check", "command", "command", nil, "exec: run in the machine through flk-agent; exit 0 passes.", :flk],
       ["check", "user", "string", nil, "exec: who runs the command (default: the image's USER).", :flk],

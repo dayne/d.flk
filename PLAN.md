@@ -140,8 +140,9 @@ runs doctor's checks every 5 minutes, `flk check --host` by hand, and
 `host.problem` / `host.recovered` events on a change (health-design.md,
 "As built: host checks"). **Disk fill in a machine (2026-11-22, main
 `749544c`):** a check of `type = "disk"`. **What's left of that
-design:** memory in the guest and restart loops, `on_failure =
-"restart"`, a notify hook, the MQTT bridge: none scheduled.
+design:** memory in the guest and restart loops, the MQTT bridge: none
+scheduled (`on_failure = "restart"` and the notify command were built
+2026-12-22).
 
 All of it is additive and opt-in, so real apps are unaffected. Tell
 flkforge about each one with the commit and its JSON, as with lazyflk.

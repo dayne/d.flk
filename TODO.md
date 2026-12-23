@@ -489,8 +489,15 @@ same review.
     them. flkforge could offer an interval with its checks, and its
     status snippets could read `checks` in place of scraping logs.
     Host checks run on the same timer since 2026-11-22 (main
-    `8db719c`). Still open: `on_failure = "restart"`; a notify hook
-    (health-design.md).
+    `8db719c`). `on_failure = "restart"` (with `failures`) and the host's
+    `notify` command: built 2026-12-22 on branch `check-restart-notify`,
+    not merged (health-design.md, "As built: restart and notify").
+    Additive, to tell lazyflk, gamebus and flkforge: check keys
+    `on_failure`, `failures`; events `check.restart`, `check.gave_up`;
+    reason `check` on machine events; `on_failure`, `failures`,
+    `failed_runs`, `restarts`, `gave_up` in a check of `status --json`;
+    `action` in a row of `check --json`; host keys `notify`,
+    `notify_events`; `flk check --test-notify`.
   - Checks of `type = "disk"` (2026-11-22, main `749544c`;
     history.md): `path`, `max_percent` (in `config_keys`). A volume
     snippet could add one with an interval for the volume's mount point.
