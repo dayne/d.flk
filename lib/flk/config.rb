@@ -270,7 +270,7 @@ module Flk
       list
     end
 
-    CHECK_TYPES = %w[tcp http log exec udp disk].freeze
+    CHECK_TYPES = %w[tcp http log exec udp disk memory].freeze
 
     def check_spec(name, h, default_port)
       raise Error, "check #{name} must be a table" unless h.is_a?(Hash)
@@ -305,6 +305,8 @@ module Flk
         spec.merge!(exec_check(name, h))
       when "disk"
         spec.merge!(disk_check(name, h))
+      when "memory"
+        spec.merge!(memory_check(name, h))
       else
         port = h["port"] || default_port or raise Error, "check #{name} needs a port"
         spec["port"] = Integer(port)
@@ -334,6 +336,18 @@ module Flk
         raise Error, "check #{name}: max_percent must be a whole number from 1 to 100 (got '#{max}')"
       end
       { "path" => path, "max_percent" => max, "timeout" => AppConfig.seconds(h["timeout"], 10, "check #{name} timeout") }
+    end
+
+    # Fails when the machine's memory is max_percent in use or more
+    # (default 90; what MemAvailable leaves of MemTotal), and when the
+    # kernel killed a process for memory since the last look.
+    def memory_check(name, h)
+      raise Error, "check #{name}: type = \"memory\" takes no path (it measures the whole machine)" if h.key?("path")
+      max = h["max_percent"].nil? ? 90 : h["max_percent"]
+      unless max.is_a?(Integer) && max.between?(1, 100)
+        raise Error, "check #{name}: max_percent must be a whole number from 1 to 100 (got '#{max}')"
+      end
+      { "max_percent" => max, "timeout" => AppConfig.seconds(h["timeout"], 10, "check #{name} timeout") }
     end
 
     # command: an argv list, or a string run with sh -c. user: who runs it
@@ -598,7 +612,8 @@ module Flk
   #                                       # or recovers: the event as JSON on stdin
   #   notify_events = ["check.*"]         # which events (default: failing and
   #                                       # recovering checks, host problems, a
-  #                                       # machine that stopped being restarted)
+  #                                       # machine that stopped being restarted
+  #                                       # or keeps being restarted)
   #   name = "mud"                        # this host's name among flk hosts
   #                                       # (default: the hostname); an app whose
   #                                       # [flk] host says it runs here

@@ -214,6 +214,15 @@ To ask whether this flk has a setting, look for its `key` (such as
     with `df` in the guest through flk-agent. With an `interval` it is
     the warning before a volume or the root disk fills up, which is how
     a server dies quietly.
+  - `"memory"`: `max_percent` (default 90): fails when that much of the
+    machine's memory is in use (what `MemAvailable` leaves of
+    `MemTotal`, so the page cache doesn't count), saying how much. It
+    also fails one run when the guest's kernel killed a process for
+    memory since the last look ("the kernel killed a process for memory
+    (last: java)"), then passes again: the `check.failed` event is the
+    news. Read from `/proc` in the guest through flk-agent. With
+    `on_failure = "restart"` it restarts a machine that stays over the
+    limit.
 
   Checks run one after another, retried each second; each must pass within
   `grace_period` (default 60s) or the machine goes back to its previous

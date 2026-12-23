@@ -24,6 +24,12 @@ problems show up there with the fix. Then find the symptom below.
   (`flk config show`, `[experimental] cmd`) and its env/secrets.
 - "restart policy gave up": it crashed `retries` times in a row (each
   restart is noted in `flk logs`). Fix the cause, then `flk machine start ID`.
+- "keeps falling over" in `flk context`, or a `machine.restart_loop`
+  event: the restart policy brought it back 3 times within an hour. It
+  goes on restarting it (the count in a row starts over after 10
+  minutes up, so it never gives up on a machine that lasts that long).
+  `flk logs -i ID --no-tail` and `flk events` show each exit; starting
+  it by hand or a deploy clears the mark.
 - It keeps coming back after you stopped it from inside (an in-game `stop`
   that exits non-zero): that's the restart policy; use `flk machine stop ID`,
   or set `[[restart]] policy = "never"`.

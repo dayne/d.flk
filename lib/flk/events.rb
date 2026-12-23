@@ -16,6 +16,7 @@ module Flk
       "machine.stopped" => "flk stopped a machine (reason: stop, deploy, backup, rollback, stop-all, host, restart...)",
       "machine.exited" => "a machine stopped on its own (detail: the app's exit status)",
       "machine.gave_up" => "the restart policy stopped restarting a machine",
+      "machine.restart_loop" => "the restart policy brought a machine back 3 times within an hour (it goes on restarting it)",
       "machine.rolled_back" => "a machine that failed its health checks went back to its previous release",
       "machine.paused" => "a machine was frozen (pause-mode backup)",
       "machine.resumed" => "a frozen machine runs again (reason backup), or a suspended one went on from its snapshot (from: snapshot)",
@@ -87,7 +88,7 @@ module Flk
 
     # What it is told when notify_events isn't set: something began to go
     # wrong, or is right again.
-    NOTIFY_DEFAULT = %w[check.failed check.recovered check.restart check.gave_up host.problem host.recovered machine.gave_up].freeze
+    NOTIFY_DEFAULT = %w[check.failed check.recovered check.restart check.gave_up host.problem host.recovered machine.gave_up machine.restart_loop].freeze
     NOTIFY_TIMEOUT = 60
 
     # An entry of notify_events: a type, a group ("check.*") or "*".

@@ -56,6 +56,12 @@ sends its event, when the volume mounted there is 90% full, while there
 is still time to grow it (`flk volumes extend`, or `flk machine extend`
 for `/`).
 
+A check of `type = "memory"` watches memory in the machine the same
+way: it fails when `max_percent` (default 90) of it is in use, and for
+one run when the guest's kernel killed a process for memory, naming the
+process. A game that grows until it is killed shows up here before
+players report it; `[[vm]] memory_mb` is the fix.
+
 **A check that restarts.** By default checks only report. A check with
 `on_failure = "restart"` has the timer restart its machine once it has
 failed 3 scheduled runs in a row (`failures = N` changes that):

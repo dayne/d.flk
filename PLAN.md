@@ -141,8 +141,8 @@ runs doctor's checks every 5 minutes, `flk check --host` by hand, and
 `host.problem` / `host.recovered` events on a change (health-design.md,
 "As built: host checks"). **Disk fill in a machine (2026-11-22, main
 `749544c`):** a check of `type = "disk"`. **What's left of that
-design:** memory in the guest and restart loops, the MQTT bridge: none
-scheduled (`on_failure = "restart"` and the notify command were built
+design:** the MQTT bridge, not scheduled (`on_failure = "restart"`, the
+notify command, the memory check and the restart-loop event were built
 2026-12-22).
 
 All of it is additive and opt-in, so real apps are unaffected. Tell

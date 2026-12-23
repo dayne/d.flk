@@ -26,6 +26,21 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- A check of `type = "memory"` (`max_percent`, default 90): fails when
+  that much of the machine's memory is in use, and for one run when the
+  guest's kernel killed a process for memory since the last look,
+  naming the process. Measured in the guest through flk-agent; works
+  with `interval`, `on_failure` and the notify command like any check.
+- `machine.restart_loop`: an event when the restart policy brought a
+  machine back 3 times within an hour (the policy goes on restarting
+  it; its own count starts over after 10 minutes up, so such a machine
+  never reached `machine.gave_up`). Sent once per loop and to the
+  notify command by default. While it lasts, a machine's JSON (`status`,
+  `machine list`, `context`) has `restart_loop: {at, restarts,
+  window_secs}` (null otherwise) and `flk context` names it.
+
 ## 0.24.0 (2026-12-22)
 
 Added:

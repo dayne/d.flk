@@ -14,6 +14,7 @@ setup_file() {
     '  grace_period = "20s"' '  on_failure = "restart"' '  failures = 2'
   printf 'notify = '"'"'echo "$FLK_EVENT $FLK_APP" >>%s'"'"'\n' "$TOLD" >"$FLK_HOST_CONFIG"
   flk launch --no-deploy
+  touch "$FLK_HOME/apps/$APP/no-timer" # the host's own flk-check.timer would restart the machine too
   flk volumes create world --size 1
   flk deploy
   wait_mc 60
