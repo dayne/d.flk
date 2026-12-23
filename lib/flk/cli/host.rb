@@ -138,8 +138,62 @@ module Flk
     # command, all at once; nothing is stopped.
     def stop_all_check(o)
       raise Error, "--check stops nothing: it doesn't go with --suspend" if o[:suspend]
+      rows = o[:wait_hooks] ? wait_hooks(o) : ask_running_apps
+      objecting = rows.count { _1["ok"] == false }
+      if o[:json]
+        puts JSON.pretty_generate(rows)
+      elsif rows.empty?
+        puts "Nothing running: a stop interrupts nothing"
+      else
+        puts "==> Asking #{rows.size} running app#{'s' if rows.size > 1} (nothing is stopped)" unless o[:wait_hooks]
+        say_answers(rows)
+        puts objecting.zero? ? "Nothing objects to a stop." : "#{objecting} app#{'s' if objecting > 1} object#{'s' if objecting == 1} to a stop."
+      end
+      exit Commands::CLI_CHECK_FAILED unless objecting.zero?
+    end
+
+    def say_answers(rows)
+      rows.each do |r|
+        said = r["detail"] ? ": #{r['detail']}" : ""
+        puts case r["ok"]
+             when true then "  #{Util.green('✔')} #{r['app']}: fine with a stop#{said}"
+             when false then "  #{Util.red('✘')} #{r['app']} objects#{said}"
+             else "  - #{r['app']}: not asked#{r['detail'] ? said : ' (no [flk] before_host_stop in its flk.toml)'}"
+             end
+      end
+    end
+
+    WAIT_HOOKS_EVERY = 15
+
+    # --wait-hooks TIME: the apps are asked again every 15s until none
+    # objects or TIME is over. Returns the last answers; what objects is
+    # said when it changes (on stderr with --json).
+    def wait_hooks(o)
+      md = /\A(\d+)([smh]?)\z/.match(o[:wait_hooks]) or raise Error, "--wait-hooks takes a time: 90s, 10m, 2h (got '#{o[:wait_hooks]}')"
+      limit = md[1].to_i * { "" => 1, "s" => 1, "m" => 60, "h" => 3600 }[md[2]]
+      every = (ENV["FLK_WAIT_HOOKS_EVERY"] || WAIT_HOOKS_EVERY).to_f
+      out = o[:json] ? $stderr : $stdout
+      t0 = Time.now
+      told = nil
+      loop do
+        rows = ask_running_apps
+        no = rows.select { _1["ok"] == false }
+        left = limit - (Time.now - t0)
+        return rows if no.empty? || left <= 0
+        now = no.map { "#{_1['app']} objects#{": #{_1['detail']}" if _1['detail']}" }
+        if now != told
+          out.puts "==> Waiting up to #{duration(left.ceil)} for #{no.size} app#{'s' if no.size > 1} (asked again every #{every.round}s; nothing is stopped)"
+          now.each { out.puts "  #{Util.red('✘')} #{_1}" }
+          out.flush
+          told = now
+        end
+        sleep [every, left].min
+      end
+    end
+
+    def ask_running_apps
       running = lifecycle_machines.select(&:running?).group_by { _1.app.name }
-      rows = running.map do |name, ms|
+      running.map do |name, ms|
         Thread.new do
           row = { "app" => name, "machines" => ms.map(&:id), "command" => nil, "ok" => nil, "detail" => nil }
           begin
@@ -152,24 +206,6 @@ module Flk
           end
         end
       end.map(&:value)
-      objecting = rows.count { _1["ok"] == false }
-      if o[:json]
-        puts JSON.pretty_generate(rows)
-      elsif rows.empty?
-        puts "Nothing running: a stop interrupts nothing"
-      else
-        puts "==> Asking #{rows.size} running app#{'s' if rows.size > 1} (nothing is stopped)"
-        rows.each do |r|
-          said = r["detail"] ? ": #{r['detail']}" : ""
-          puts case r["ok"]
-               when true then "  #{Util.green('✔')} #{r['app']}: fine with a stop#{said}"
-               when false then "  #{Util.red('✘')} #{r['app']} objects#{said}"
-               else "  - #{r['app']}: not asked#{r['detail'] ? said : ' (no [flk] before_host_stop in its flk.toml)'}"
-               end
-        end
-        puts objecting.zero? ? "Nothing objects to a stop." : "#{objecting} app#{'s' if objecting > 1} object#{'s' if objecting == 1} to a stop."
-      end
-      exit Commands::CLI_CHECK_FAILED unless objecting.zero?
     end
 
     ASK_TIMEOUT = 60
@@ -197,6 +233,14 @@ module Flk
     def cmd_stop_all(_args, o)
       return stop_all_check(o) if o[:check]
       raise Error, "--json goes with --check" if o[:json]
+      if o[:wait_hooks]
+        no = wait_hooks(o).select { _1["ok"] == false }
+        unless no.empty?
+          say_answers(no)
+          puts "Still objecting after #{o[:wait_hooks]}: nothing was stopped (flk stop-all stops them anyway)."
+          exit Commands::CLI_CHECK_FAILED
+        end
+      end
       todo = lifecycle_machines.select(&:running?)
       host_stopping(todo.size)
       return puts("Nothing running") if todo.empty?

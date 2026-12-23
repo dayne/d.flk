@@ -26,6 +26,15 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `flk stop-all --wait-hooks TIME` (`90s`, `10m`, `2h`): asks each
+  running app's `[flk] before_host_stop` again every 15s until none
+  objects, then stops the machines; with `--check` it only waits
+  (`flk stop-all --check --wait-hooks 10m && sudo reboot`). If an app
+  still objects after TIME, nothing is stopped and the exit code is 2
+  (spaceengineers #10).
+
 ## 0.20.0 (2026-12-22)
 
 Added:
