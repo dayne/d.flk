@@ -156,7 +156,7 @@ module Flk
       rel = a.current_release
       h.merge!("home" => a.dir, "config_path" => a.meta["config_path"],
                "release" => rel, "releases" => a.meta["releases"].size, "scale" => a.meta["scale"],
-               "machines" => ms.map { machine_json(_1) }, "volumes" => a.volumes,
+               "machines" => ms.map { machine_json(_1) }, "volumes" => with_no_backup(a, a.volumes),
                "secrets" => a.secrets.keys)
       ports = ports_json
       h["ports"] = %w[active waiting blocked].to_h { |k| [k, ports[k].select { _1["app"] == a.name }] }

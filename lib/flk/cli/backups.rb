@@ -5,6 +5,16 @@ module Flk
 
     def backup_volumes(a, args) = args.empty? ? a.volumes : args.map { a.volume!(_1) }
 
+    # Names of the app's volumes that are meant to have no backups
+    # ([flk.backup] none); none when its flk.toml can't be found or read.
+    def no_backup_names(a) = Array((config_for(a.name)&.backup rescue nil)&.dig("none"))
+
+    # A volume as the lists show it: "no_backup" => true when meant so.
+    def with_no_backup(a, vols)
+      none = no_backup_names(a)
+      none.empty? ? vols : vols.map { none.include?(_1["name"]) ? _1.merge("no_backup" => true) : _1 }
+    end
+
     # The running machine using a volume, or nil.
     def volume_user(a, v)
       id = v["attached_machine"] or return nil
@@ -31,6 +41,12 @@ module Flk
       root = Backup.root!(o[:to])
       cfg = config_for(a.name)
       plan = cfg ? cfg.backup : DEFAULT_BACKUP
+      if args.empty? && Array(plan["none"]).any?
+        left, vols = vols.partition { plan["none"].include?(_1["name"]) }
+        (plan["none"] - a.volumes.map { _1["name"] }).each { warn Util.yellow("  ⚠ [flk.backup] none names '#{_1}': #{a.name} has no such volume") }
+        left.each { puts "==> #{a.name}/#{_1['name']}: left out ([flk.backup] none); to back it up anyway: flk volumes backup #{_1['name']}" }
+        return if vols.empty?
+      end
       if o[:mode]
         raise Error, "--mode must be stop, live or pause" unless AppConfig::BACKUP_MODES.include?(o[:mode])
         plan = plan.merge("mode" => o[:mode])

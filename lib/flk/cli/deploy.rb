@@ -372,7 +372,7 @@ module Flk
     def pre_deploy_backup(a, cfg, force: false)
       plan = cfg ? cfg.backup : DEFAULT_BACKUP
       return nil unless plan["before_deploy"] || force
-      return nil if a.volumes.none? { _1["attached_machine"] }
+      return nil if a.volumes.none? { _1["attached_machine"] && !Array(plan["none"]).include?(_1["name"]) }
       { root: Backup.root!(nil), plan: plan, keep: Backup.keep(plan), hook_dir: cfg&.dir || Dir.pwd }
     end
 
@@ -384,7 +384,7 @@ module Flk
     # start couldn't get past it).
     def backup_before_deploy(m, rel, pre)
       soft = m.app.release(m.release)&.dig("status") == "failed"
-      m.app.volumes.select { _1["attached_machine"] == m.id }.map do |v|
+      m.app.volumes.select { _1["attached_machine"] == m.id && !Array(pre[:plan]["none"]).include?(_1["name"]) }.map do |v|
         dst = backup_one(m.app, v, pre[:root], pre[:plan], pre[:keep], pre[:hook_dir], check: true, fast: true, soft_verify: soft,
                          extra: { "reason" => "before_deploy", "release" => m.release, "for_release" => rel["version"] })
         { "machine" => m.id, "volume" => v["name"], "volume_id" => v["id"], "file" => File.basename(dst), "path" => dst }

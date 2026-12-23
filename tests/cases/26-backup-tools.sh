@@ -572,6 +572,10 @@ test_age_checks_count_from_the_last_look() {
   meta_set 'm["checked_at"] = (Time.now - 5 * 86_400).utc.iso8601'
   assert_eq warn "$(status_of backup_age)" "nobody looked for five days"
   assert_eq warn "$(status_of backup_copies)" "nobody looked for five days"
+  # meant to have no backups: its old ones are nobody's worry
+  set_changed ''; toml_append '[flk.backup]' '  none = ["data"]'
+  assert_eq pass "$(status_of backup_age)" "[flk.backup] none"
+  assert_eq pass "$(status_of backup_copies)" "[flk.backup] none"
   set_changed 'exit 10'
   flk volumes backup data --if-changed >/dev/null || fail "--if-changed failed"
   assert_eq pass "$(status_of backup_age)" "the job runs again"
@@ -666,6 +670,27 @@ test_backups_of_every_app_in_one_call() {
   assert_contains "$out" "takes no volume names"
   out=$("$FLK_BIN" -a "$APP" volumes backups --all 2>&1) && fail "--all with -a"
   assert_contains "$out" "--all and -a don't go together"
+}
+
+# [flk.backup] none: a volume meant to have no backups is left out
+# unless named, and the lists say so.
+test_a_volume_meant_to_have_no_backups() {
+  flk volumes create scratchv >/dev/null
+  set_verify ""; toml_append '[flk.backup]' '  none = ["scratchv", "nosuch"]'
+  local out; out=$(flk volumes backup 2>&1) || fail "backup: $out"
+  assert_contains "$out" "scratchv: left out ([flk.backup] none)"
+  assert_contains "$out" "none names 'nosuch'"
+  assert_eq 0 "$(flk volumes backups scratchv --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')" "no backup of it"
+  assert_eq "true nil" "$(flk volumes list --json | ruby -rjson -e 'v = JSON.parse($stdin.read)
+    puts "#{v.find { _1["name"] == "scratchv" }["no_backup"]} #{v.find { _1["name"] == "data" }["no_backup"].inspect}"')" "no_backup in volumes list --json"
+  assert_contains "$(flk volumes list)" "scratchv: meant to have no backups"
+  assert_eq true "$(flk context --json | ruby -rjson -e 'puts JSON.parse($stdin.read)["app"]["volumes"].find { _1["name"] == "scratchv" }["no_backup"]')" "context --json"
+  flk volumes backup scratchv >/dev/null || fail "named: still backed up"
+  assert_eq 1 "$(flk volumes backups scratchv --json | ruby -rjson -e 'puts JSON.parse($stdin.read).size')" "named: backed up"
+  set_verify ""; toml_append '[flk.backup]' '  none = "scratchv"'
+  out=$(flk volumes backup 2>&1) && fail "a string for none"
+  assert_contains "$out" "none is a list of volume names"
+  set_verify ""
 }
 
 # restore --from FILE: an image from anywhere (a copy kept elsewhere) is

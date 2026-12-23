@@ -351,6 +351,13 @@ backup-age warnings count from that, so they stay quiet through a quiet
 month and still show a job that died. If that backup's copy to
 `backup_copy_to` is missing, the skipping run makes it.
 
+**A volume that needs no backup.** A cache, or files the app downloads
+again, can be left out: `none = ["cache"]` under `[flk.backup]` in
+flk.toml. `flk volumes backup` then skips it (naming it still backs it
+up), deploys with `before_deploy` don't copy it, doctor doesn't ask
+about its age, and `flk volumes list` says it is meant that way, so a
+volume without backups is one you chose, not one you forgot.
+
 **A longer history.** `keep` counts backups, not days: three deploys
 with `before_deploy` backups in one afternoon push three nights out of
 it. To hold on to older days with few files, add tiers beside it, in

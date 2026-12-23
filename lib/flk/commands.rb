@@ -577,7 +577,9 @@ module Flk
                    ["--no-check", "Skip the e2fsck of the copy"],
                    ["--no-copy", "Don't copy it to backup_copy_to (host.toml) this time"]],
             summary: "Copy volumes (default: all of the app's) to the backup dir, then prune old copies",
-            notes: ["How the app is kept from writing comes from [flk.backup] in flk.toml (see flk help --all): " \
+            notes: ["A volume named in [flk.backup] none (a cache, what can be downloaded again) is left out unless you name it; " \
+                    "deploys with before_deploy and doctor's age checks leave it out too, and flk volumes list says so (--json: no_backup).",
+                    "How the app is kept from writing comes from [flk.backup] in flk.toml (see flk help --all): " \
                     "by default its machine is stopped for the copy and started again; " \
                     "mode = \"live\" with pre/post hooks (e.g. save-off / save-on) copies while it runs.",
                     "Copies are sparse, and instant on XFS/btrfs when the backup dir shares the volume's filesystem. " \

@@ -26,6 +26,18 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Added:
+
+- `[flk.backup] none = ["VOLUME"]` in flk.toml: volumes that are meant
+  to have no backups (a cache, files that can be downloaded again).
+  `flk volumes backup` without names leaves them out and says so,
+  `before_deploy` doesn't copy them, and doctor's `backup_age` and
+  `backup_copies` checks pass them by. `flk volumes list` marks them;
+  `--json` there and the volumes of `flk context --json` have
+  `no_backup: true`. Naming one (`flk volumes backup NAME`) still backs
+  it up; its old backups are kept. Read from the flk.toml as it is, no
+  deploy needed.
+
 ## 0.22.0 (2026-12-22)
 
 Added:

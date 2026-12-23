@@ -211,6 +211,9 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
      missed (on mud: `gate_tailscale`, `ncm`, `redditp/home`). An idea:
      `[flk.backup] none = ["VOLUME"]` or a key on the mount, shown in
      `volumes list --json`; lazyflk shows such volumes dim until then.
+     Built 2026-12-22 on branch `no-backup`, not merged: `[flk.backup]
+     none = ["VOLUME"]`; `no_backup: true` in `volumes list --json` and
+     in the volumes of `context --json`; to tell lazyflk.
   6. Maybe, only if lazyflk's Backups tab proves slow: every app's
      backups in one call (`flk volumes backups --all --json`). It makes
      one call per app today. In flk 0.19.0 (2026-12-22;

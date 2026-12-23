@@ -518,6 +518,9 @@ module Flk
     #   keep_daily, keep_weekly = beside those, the newest good backup of
     #     each of this many days / weeks that have one (else the host's
     #     backup_keep_daily / backup_keep_weekly, else 0)
+    #   none = ["VOLUME"]: volumes that are meant to have no backups (a
+    #     cache, what can be downloaded again): `flk volumes backup`
+    #     leaves them out unless named, and so do deploys and doctor
     BACKUP_MODES = %w[stop live pause].freeze
 
     def backup
@@ -532,7 +535,11 @@ module Flk
       raise Error, "[flk.backup] changed is a host command (a string)" unless changed.nil? || changed.is_a?(String)
       bd = b["before_deploy"]
       raise Error, "[flk.backup] before_deploy is true or false" unless [nil, true, false].include?(bd)
-      { "mode" => mode, "settle" => Integer(b["settle"] || 5),
+      none = b["none"] || []
+      unless none.is_a?(Array) && none.all? { _1.is_a?(String) && _1.match?(VOLUME_NAME) }
+        raise Error, "[flk.backup] none is a list of volume names, e.g. none = [\"cache\"]"
+      end
+      { "none" => none, "mode" => mode, "settle" => Integer(b["settle"] || 5),
         "keep" => b["keep"] && Integer(b["keep"]), "keep_daily" => b["keep_daily"] && Integer(b["keep_daily"]),
         "keep_weekly" => b["keep_weekly"] && Integer(b["keep_weekly"]), "verify" => verify, "changed" => changed, "before_deploy" => bd == true }.merge(hooks)
     rescue ArgumentError, TypeError
