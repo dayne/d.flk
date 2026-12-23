@@ -149,7 +149,7 @@ Checked 2026-12-22 against lazyflk's code (`~/d.lazyflk` at f241cc0, its
 list and `CHANGELOG.md`; its own "From flk" notes stop at 2026-11-24).
 Sprint 7's items 5 and 6 are built since (flk 0.23.0, 0.19.0). Still open: "Apps on
 another host" (it uses no `flk peers` or `-H` yet; one view of both
-hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
+hosts is `--peers`, flk 0.24.0). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
 ("From flk 0.16.0", 2026-12-22).
 
 - [x] **Reported by lazyflk, 2026-12-22 (its sprint 11; a bug, small).**
@@ -296,11 +296,11 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
   Additive, to tell lazyflk: `flk peers --json`;
   `flk version --json` (`host`); `origin` on a release; `-H HOST` /
   `FLK_HOST` on every command, so a second host is the same CLI with one
-  more option. One list over both hosts (R5) was built 2026-12-22 on
-  branch `r5-peers-view`, not merged: `flk apps list --peers [--json]`
+  more option. One list over both hosts (R5) is in flk 0.24.0
+  (2026-12-22): `flk apps list --peers [--json]`
   (`host` on each row) and `flk context --all --peers [--json]`
-  (`peers: [{name, reachable, why, context}]`, `host` on each app); to
-  tell lazyflk and gamebus. gamebus: `flk -H nexus events
+  (`peers: [{name, reachable, why, context}]`, `host` on each app);
+  lazyflk and gamebus told. gamebus: `flk -H nexus events
   --all -f --json` is nexus's stream (a follower cut off here stops
   there).
 

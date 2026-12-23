@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.24.0 (2026-12-22)
+
 Added:
 
 - `flk apps list --peers` and `flk context --all --peers`: this host's
