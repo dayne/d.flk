@@ -129,6 +129,19 @@ test_kill_timeout_formats() {
   assert_contains "$out" "can't parse kill_timeout"
 }
 
+test_memory_check_config() {
+  stage_app hello
+  toml_append '' '[checks.mem]' '  type = "memory"' '  interval = "1m"'
+  local cfg; cfg=$(config)
+  assert_eq "memory 90 10" "$(json_get machine_config.checks.0.type <<<"$cfg") $(json_get machine_config.checks.0.max_percent <<<"$cfg") $(json_get machine_config.checks.0.timeout <<<"$cfg")"
+  toml_append '  max_percent = 0'
+  local out; out=$(config 2>&1) && fail "accepted max_percent = 0"
+  assert_contains "$out" "max_percent must be a whole number from 1 to 100"
+  sed -i 's/^  max_percent = 0/  path = "\/data"/' "$APP_DIR/flk.toml"
+  out=$(config 2>&1) && fail "accepted a path"
+  assert_contains "$out" 'type = "memory" takes no path'
+}
+
 # enshrouded.flk BUGS #6: hours, and combined forms, wherever a duration
 # is read; the error names what is taken.
 test_durations_take_hours() {

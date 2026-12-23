@@ -15,7 +15,7 @@ module Flk
     # A machine as list/status/context JSON show it.
     def machine_json(m)
       { "id" => m.id, "name" => m.name, "state" => m.state, "desired_state" => m.desired_state,
-        "pid" => m.running? ? m.pid : nil, "restart" => m.restart_policy, "restarts" => m.h["restarts"],
+        "pid" => m.running? ? m.pid : nil, "restart" => m.restart_policy, "restarts" => m.h["restarts"], "restart_loop" => restart_loop(m),
         "release" => m.release, "ip" => m.ip,
         "cpus" => m.config["cpus"], "memory_mb" => m.config["memory_mb"], "huge_pages" => m.config["huge_pages"],
         "internal_port" => m.config["internal_port"], "ports" => Array(m.config["ports"]),
@@ -192,9 +192,39 @@ module Flk
       return if m.running? || m.desired_state != "started" || m.stopping?
       note["restart policy #{policy['policy']}: exit status #{status || 'none'}, restart #{count + 1} of #{policy['retries']}"]
       m.h["restarts"] = { "count" => count + 1, "last_at" => Util.now }
+      # the count above starts over after 10 minutes up, so a machine that
+      # falls over every quarter of an hour never reaches gave_up: this
+      # one says so, once per loop, and stops nothing
+      times = restart_times(m) << Util.now
+      m.h["restart_times"] = times
+      looping = times.size >= RESTART_LOOP && !m.h["restart_loop_at"]
+      if looping then m.h["restart_loop_at"] = Util.now
+      elsif times.size < RESTART_LOOP then m.h.delete("restart_loop_at")
+      end
       Events.because("policy") { boot(m, "Machine #{m.id} [#{m.name}] restarted by its restart policy", revive: true) }
+      if looping
+        Events.machine("machine.restart_loop", m, "restarted #{times.size} times within #{window_words(RESTART_LOOP_WINDOW)} by its restart policy (last exit status #{status || 'none'})",
+                       fields: { "restarts" => times.size, "window_secs" => RESTART_LOOP_WINDOW })
+      end
     rescue AlreadyRunning
       nil # flk resume (or a user) started it after the check above
+    end
+
+    RESTART_LOOP = 3 # restarts by the policy within the window: a loop
+    RESTART_LOOP_WINDOW = (ENV["FLK_RESTART_LOOP_WINDOW"] || 3600).to_i
+
+    def window_words(secs) = secs == 3600 ? "an hour" : duration(secs)
+
+    # When the policy restarted m within the window, oldest first.
+    def restart_times(m)
+      Array(m.h["restart_times"]).select { |t| (Time.now - Time.parse(t) < RESTART_LOOP_WINDOW rescue false) }
+    end
+
+    # { at, restarts, window_secs } while m is in a restart loop, else nil.
+    def restart_loop(m)
+      at = m.h["restart_loop_at"] or return nil
+      n = restart_times(m).size
+      n >= RESTART_LOOP ? { "at" => at, "restarts" => n, "window_secs" => RESTART_LOOP_WINDOW } : nil
     end
 
     def machine_stats(args, o)
@@ -434,7 +464,7 @@ module Flk
     # A suspended machine goes on from its snapshot instead (cold: drop
     # the snapshot and boot): the same boot, so no waiting for its port.
     def boot(m, msg, revive: false, event: "machine.started", checks_follow: false, cold: false)
-      m.h.delete("restarts") unless revive
+      %w[restarts restart_times restart_loop_at].each { m.h.delete(_1) } unless revive
       was = m.h["kernel"]
       lost = cold && m.suspended?
       if VM.start(m, cold: cold) == :resumed

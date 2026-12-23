@@ -7,13 +7,37 @@ checks, is built too (2026-11-22). What was built and what was decided
 on the way is under "As built" below. Of the per-machine watches, disk
 fill is built as a check type (`type = "disk"`, 2026-11-22). Acting on a
 failure (`on_failure = "restart"`) and the host's notify command are
-built (2026-12-22, "As built: restart and notify" below). Not built:
-memory in the guest and restart loops, the MQTT bridge.** Drafted 2026-11-11. Decided with Dayne that day: checks report
+built (2026-12-22, "As built: restart and notify" below), and so are
+memory in the guest and restart loops (2026-12-22, "As built: memory
+and restart loops"). Not built: the MQTT bridge.** Drafted 2026-11-11. Decided with Dayne that day: checks report
 and don't act; the MQTT bridge waits until its purpose is clearer. M6
 step 3 built the check kinds that run at deploy (`exec`, `udp`,
 `[deploy] preflight`); this is the part after that: who runs checks while
 the apps run, what else it watches, and how lazyflk, gamebus and MQTT
 read the results.
+
+## As built: memory and restart loops (2026-12-22)
+
+Decided with Dayne that day: memory is a check type an app asks for
+(like disk), and a restart loop is an event flk sends by itself.
+
+- **`type = "memory"`**, `max_percent` (default 90): `cat /proc/meminfo
+  /proc/vmstat` in the guest through flk-agent as root. In use is
+  MemTotal minus MemAvailable. The `oom_kill` count of vmstat is kept
+  per boot in `machines/ID/oom.json`; a higher count than last time
+  fails that one run ("the kernel killed a process for memory", with
+  the name from the console log when it is there). A run by hand
+  (`flk check`) sees and records it like the timer's.
+- **`machine.restart_loop`**: the policy's count in a row starts over
+  after 10 minutes up, so a machine that falls over every quarter of an
+  hour is restarted for ever and `machine.gave_up` never comes. flk now
+  keeps the times of the policy's restarts (`restart_times` in the
+  machine's record) and sends the event at the third within an hour,
+  once per loop; it goes on restarting. `restart_loop: {at, restarts,
+  window_secs}` in a machine's JSON while it lasts, a "keeps falling
+  over" step in `flk context`, and the event is among notify's
+  defaults. A start by a person, a deploy, or an hour with fewer than
+  three restarts ends it.
 
 ## As built: restart and notify (2026-12-22)
 

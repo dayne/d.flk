@@ -593,6 +593,7 @@ module Flk
         res.code.to_i.between?(200, 399)
       when "exec" then exec_check_passes?(m, c)
       when "disk" then disk_check_passes?(m, c)
+      when "memory" then memory_check_passes?(m, c)
       when "udp" then udp_check_passes?(m, c)
       when "log"
         log = m.path("console.log")
@@ -615,6 +616,7 @@ module Flk
       when "log" then "log /#{c['match']}/"
       when "exec" then "exec #{c['command'].shelljoin}".then { _1.size > 60 ? "#{_1[0, 57]}..." : _1 }
       when "disk" then "disk #{c['path']} under #{c['max_percent']}%"
+      when "memory" then "memory under #{c['max_percent']}%"
       else "#{c['type']} :#{c['port']}#{c['path']}"
       end
     end
@@ -630,6 +632,53 @@ module Flk
       return true if st.zero?
       last = out.string.scrub.lines.map(&:strip).reject(&:empty?).last
       @check_detail = st == 124 ? "timed out after #{c['timeout']}s" : "exit #{st}#{": #{last[0, 200]}" if last}"
+      false
+    rescue Timeout::Error
+      @check_detail = "the guest didn't answer within #{c['timeout'] + 5}s"
+      false
+    rescue Error => e
+      @check_detail = e.message
+      false
+    end
+
+    # How much of the guest's memory is in use, and did its kernel kill a
+    # process for memory since the last look? /proc/meminfo and the
+    # oom_kill count of /proc/vmstat, read through flk-agent as root. The
+    # count seen is kept per boot (machines/ID/oom.json), so one kill
+    # fails one run: the check then passes again, and the events tell.
+    def memory_check_passes?(m, c)
+      out = StringIO.new
+      st = Timeout.timeout(c["timeout"] + 5) do
+        Agent.run(m, { argv: %w[cat /proc/meminfo /proc/vmstat], tty: false, user: "root" },
+                  timeout: c["timeout"], out: out, err: out, signals: false)
+      end
+      text = out.string.scrub
+      total = text[/^MemTotal:\s+(\d+) kB/, 1].to_i
+      avail = text[/^MemAvailable:\s+(\d+) kB/, 1]
+      if !st.zero? || total.zero? || avail.nil?
+        last = text.lines.map(&:strip).reject(&:empty?).last
+        @check_detail = st == 124 ? "timed out after #{c['timeout']}s" : "can't measure memory: #{st.zero? ? 'no MemAvailable in /proc/meminfo' : (last ? last[0, 200] : "exit #{st}")}"
+        return false
+      end
+      pct = ((total - avail.to_i) * 100.0 / total).round
+      kills = text[/^oom_kill (\d+)/, 1].to_i
+      # (a check is tried more than once in a run: the count from before
+      # this command is what its tries compare with)
+      seen = (@oom_seen ||= {})[[m.id, m.h["started_at"]]] ||= begin
+        was = Util.read_json(m.path("oom.json"), {})
+        was["boot"] == m.h["started_at"] ? was : { "count" => 0 }
+      end
+      fresh = kills - seen["count"].to_i
+      Util.write_json(m.path("oom.json"), { "boot" => m.h["started_at"], "count" => kills }) if fresh != 0 || seen["boot"].nil?
+      if fresh.positive?
+        tail = File.open(m.path("console.log"), "rb") { |f| f.seek([f.size - 262_144, 0].max); f.read }.to_s rescue ""
+        who = console_text(tail).scan(/Out of memory: Killed process \d+ \(([^)]*)\)/).last&.first
+        @check_detail = "the kernel killed #{fresh == 1 ? 'a process' : "#{fresh} processes"} for memory#{" (last: #{who})" if who}; " \
+                        "#{pct}% of #{total / 1024}MB in use now"
+        return false
+      end
+      return true if pct < c["max_percent"]
+      @check_detail = "#{pct}% of #{total / 1024}MB in use (limit #{c['max_percent']}%), #{avail.to_i / 1024}MB available"
       false
     rescue Timeout::Error
       @check_detail = "the guest didn't answer within #{c['timeout'] + 5}s"

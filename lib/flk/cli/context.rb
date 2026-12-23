@@ -196,6 +196,11 @@ module Flk
       elsif ms.empty?
         st["no machines; flk deploy (or flk scale count 1)", "setup"]
       end
+      ms.select(&:running?).each do |m|
+        lp = restart_loop(m) or next
+        st["machine #{m.id} [#{m.name}] keeps falling over: its restart policy brought it back #{lp['restarts']} times within " \
+           "#{window_words(lp['window_secs'])} (and goes on doing so): flk logs -i #{m.id} --no-tail; flk events", "problem", machine: m.id]
+      end
       ms.reject(&:running?).each do |m|
         if m.suspended?
           why = Snapshot.unfit(m)

@@ -14,7 +14,7 @@ module Flk
       return check_test_notify(o) if o[:test_notify]
       started = Time.now
       ms = if o[:host] then []
-           elsif o[:all] then App.all.flat_map(&:machines)
+           elsif o[:all] then App.all.reject { timer_leaves_alone?(_1, o) }.flat_map(&:machines)
            else o[:instance] ? [app.machine!(o[:instance])] : app.machines
            end
       rows = ms.flat_map do |m|
@@ -43,6 +43,14 @@ module Flk
         end
       end
       exit Commands::CLI_CHECK_FAILED if (rows + host).any? { _1["ok"] == false }
+    end
+
+    # flk's own tests run their apps in this state dir and call `flk check
+    # --due` themselves: the timer's run (systemd sets INVOCATION_ID)
+    # passes by an app whose directory holds the file `no-timer`, or it
+    # would count failures and restart a test's machine under it.
+    def timer_leaves_alone?(a, o)
+      o[:due] && !ENV["INVOCATION_ID"].to_s.empty? && File.exist?(File.join(a.dir, "no-timer"))
     end
 
     # The host's checks as rows shaped like a machine's: name is the
