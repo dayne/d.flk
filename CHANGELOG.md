@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.22.0 (2026-12-22)
+
 Added:
 
 - A check can restart its machine: `on_failure = "restart"` on a check

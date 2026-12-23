@@ -490,8 +490,8 @@ same review.
     status snippets could read `checks` in place of scraping logs.
     Host checks run on the same timer since 2026-11-22 (main
     `8db719c`). `on_failure = "restart"` (with `failures`) and the host's
-    `notify` command: built 2026-12-22 on branch `check-restart-notify`,
-    not merged (health-design.md, "As built: restart and notify").
+    `notify` command: in flk 0.22.0 (2026-12-22; health-design.md,
+    "As built: restart and notify").
     Additive, to tell lazyflk, gamebus and flkforge: check keys
     `on_failure`, `failures`; events `check.restart`, `check.gave_up`;
     reason `check` on machine events; `on_failure`, `failures`,
