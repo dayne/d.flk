@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.25.0 (2026-12-23)
+
 Added:
 
 - A check of `type = "memory"` (`max_percent`, default 90): fails when

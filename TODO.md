@@ -498,8 +498,8 @@ same review.
     `notify` command: in flk 0.22.0 (2026-12-22; health-design.md,
     "As built: restart and notify"). A check of `type = "memory"` and
     the `machine.restart_loop` event (`restart_loop` in a machine's
-    JSON): built 2026-12-22 on branch `watches`, not merged; to tell
-    lazyflk, gamebus and flkforge.
+    JSON): in flk 0.25.0 (2026-12-23); lazyflk and gamebus told,
+    flkforge to tell.
     Additive, to tell lazyflk, gamebus and flkforge: check keys
     `on_failure`, `failures`; events `check.restart`, `check.gave_up`;
     reason `check` on machine events; `on_failure`, `failures`,
