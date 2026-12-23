@@ -86,7 +86,7 @@ docs/history.md).
   session, 2026-12-22; also lazyflk's sprint 7 item 6). Machines are
   already cheap in one call: `flk context --all --json --no-host`
   (0.2s on mud). Backups take `flk volumes backups` once per app
-  (0.17s each). Built 2026-12-22 on branch `backups-all`, not merged:
+  (0.17s each). In flk 0.19.0 (2026-12-22):
   `flk volumes backups --all [--latest] --json`, `app` on every row.
 
 - [ ] **The new host setup, once on mud and on nexus** (Dayne):
@@ -205,9 +205,9 @@ hosts is R5). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
      `volumes list --json`; lazyflk shows such volumes dim until then.
   6. Maybe, only if lazyflk's Backups tab proves slow: every app's
      backups in one call (`flk volumes backups --all --json`). It makes
-     one call per app today. Built 2026-12-22 on branch
-     `backups-all` (mud's host session asked too): `--all`, `--latest`,
-     and `app` on every row; to tell lazyflk.
+     one call per app today. In flk 0.19.0 (2026-12-22;
+     mud's host session asked too): `--all`, `--latest`, and `app` on
+     every row; lazyflk told.
 - [x] **Machine snapshots (flk 0.11.0, 2026-12-09).** To
   tell lazyflk, gamebus and flkforge: a machine's `state` (and
   `desired_state`) can be `suspended`: no process, a snapshot to go on

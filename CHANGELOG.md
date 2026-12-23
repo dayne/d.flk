@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.19.0 (2026-12-22)
+
 Added:
 
 - `flk volumes backups --all`: every app's backups in one call, and
