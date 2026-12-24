@@ -29,6 +29,15 @@ test_graceful_stop() {
   wait_until 30 booted || fail "no second boot"
 }
 
+# A type = "memory" check needs nothing from the image: the agent reads
+# /proc itself (lazyflk, 2026-12-23: "cat: not found in the machine").
+test_memory_check_without_cat() {
+  toml_append '' '[checks.mem]' '  type = "memory"' '  max_percent = 99' '  grace_period = "20s"'
+  local out; out=$(flk deploy 2>&1) || fail "deploy with a memory check: $out"
+  assert_eq true "$(flk status --json | json_get machines.0.checks.mem.ok)"
+  wait_until 30 booted || fail "not up after the deploy"
+}
+
 test_exit_status_reaches_flk() {
   # the app is PID 1's child "sh"; KILL it: init reports 137, flk sees an exit
   flk exec -- /busybox sh -c 'kill -9 $(/busybox pgrep -P 1 -f "while true")' >/dev/null 2>&1 || true

@@ -53,7 +53,7 @@ module Flk
                    end
           every = r["interval"] && ((r["interval"] % 60).zero? ? "#{r['interval'] / 60}m" : "#{r['interval']}s")
           if r["gave_up"] then result += " · still failing after #{r['restarts']} restarts: left running"
-          elsif r["on_failure"] then result += " · restarts the machine after #{r['failures']} failed runs#{" (#{r['restarts']} so far)" if r['restarts'].positive?}"
+          elsif r["on_failure"] then result += " · restarts the machine after #{r['failures']} failed run#{'s' unless r['failures'] == 1}#{" (#{r['restarts']} so far)" if r['restarts'].positive?}"
           end
           [m.id, name, check_what(c), every || "deploys only", result]
         end

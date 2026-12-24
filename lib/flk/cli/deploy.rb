@@ -648,16 +648,24 @@ module Flk
     # fails one run: the check then passes again, and the events tell.
     def memory_check_passes?(m, c)
       out = StringIO.new
-      st = Timeout.timeout(c["timeout"] + 5) do
-        Agent.run(m, { argv: %w[cat /proc/meminfo /proc/vmstat], tty: false, user: "root" },
-                  timeout: c["timeout"], out: out, err: out, signals: false)
+      st = 0
+      # the agent reads them itself (releases since flk 0.25.1); an older
+      # one is asked to run cat, which an image may not have
+      if Array(Agent.control(m, "caps", timeout: 5)&.dig("ops")).include?("mem")
+        out << Agent.control(m, "mem", timeout: c["timeout"])&.dig("text").to_s
+      else
+        st = Timeout.timeout(c["timeout"] + 5) do
+          Agent.run(m, { argv: %w[cat /proc/meminfo /proc/vmstat], tty: false, user: "root" },
+                    timeout: c["timeout"], out: out, err: out, signals: false)
+        end
       end
       text = out.string.scrub
       total = text[/^MemTotal:\s+(\d+) kB/, 1].to_i
       avail = text[/^MemAvailable:\s+(\d+) kB/, 1]
       if !st.zero? || total.zero? || avail.nil?
         last = text.lines.map(&:strip).reject(&:empty?).last
-        @check_detail = st == 124 ? "timed out after #{c['timeout']}s" : "can't measure memory: #{st.zero? ? 'no MemAvailable in /proc/meminfo' : (last ? last[0, 200] : "exit #{st}")}"
+        @check_detail = st == 124 ? "timed out after #{c['timeout']}s" : "can't measure memory: #{st.zero? ? 'no MemAvailable in /proc/meminfo' : (last ? last[0, 200] : "exit #{st}")}" \
+                                                                                  "#{' (this release is from before flk 0.25.1, which needs cat in the image: flk deploy)' if st == 127 || last.to_s.include?('not found')}"
         return false
       end
       pct = ((total - avail.to_i) * 100.0 / total).round

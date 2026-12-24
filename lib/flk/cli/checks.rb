@@ -162,7 +162,7 @@ module Flk
         cs.each do |c|
           a = acts[c["name"]]
           a["restarts"] += 1
-          Events.machine("check.restart", m, "#{c['name']} (#{check_what(c)}) failed #{c['failures']} runs in a row: restarting the machine " \
+          Events.machine("check.restart", m, "#{c['name']} (#{check_what(c)}) failed #{c['failures'] == 1 ? 'a run' : "#{c['failures']} runs in a row"}: restarting the machine " \
                                              "(restart #{a['restarts']} of #{Checks::MAX_RESTARTS})",
                          fields: { "check" => c["name"], "failed_runs" => c["failures"], "restart" => a["restarts"], "of" => Checks::MAX_RESTARTS })
         end

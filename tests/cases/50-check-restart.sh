@@ -73,6 +73,7 @@ test_it_gives_up_after_three() {
   assert_eq 3 "$(event_count check.restart)"
   assert_eq "3 true" "$(check_field restarts) $(check_field gave_up)"
   assert_contains "$(flk status)" "still failing after 3 restarts: left running"
+  assert_contains "$(flk context --no-host)" "flk restarted the machine 3 times and stopped restarting it"
 }
 
 test_a_pass_starts_over() {

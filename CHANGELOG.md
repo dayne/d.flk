@@ -26,6 +26,17 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+Fixed:
+
+- A `type = "memory"` check needed `cat` in the image: on one without
+  it the deploy failed with "cat: not found in the machine". flk-agent
+  now reads `/proc` itself (releases deployed from now on; an older
+  release still uses `cat`, and the failure says to redeploy).
+- "1 failed runs" in `flk status` and in the `check.restart` event of a
+  check with `failures = 1`.
+- `flk context` after a check gave up: the step now says that flk
+  restarted the machine 3 times and stopped restarting it.
+
 ## 0.25.0 (2026-12-23)
 
 Added:
