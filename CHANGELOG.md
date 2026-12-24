@@ -26,6 +26,8 @@ so the commit named in each heading is what identifies them.
 
 ## Unreleased
 
+## 0.25.1 (2026-12-23)
+
 Fixed:
 
 - A `type = "memory"` check needed `cat` in the image: on one without

@@ -153,7 +153,7 @@ hosts is `--peers`, flk 0.24.0). flk 0.16.0 and the exec fix of 0.16.1 are in it
 ("From flk 0.16.0", 2026-12-22).
 
 - [x] **Reported by lazyflk, 2026-12-23 (its sprint 15; small).** All
-  three fixed 2026-12-23 on branch `lazyflk-s15`, not merged (1: the
+  three fixed 2026-12-23 in flk 0.25.1 (1: the
   agent reads /proc itself, `mem` op). Seen on
   mud with flk 0.25.0 on test apps since destroyed:
   1. A `type = "memory"` check needs `cat` in the guest. On an image
