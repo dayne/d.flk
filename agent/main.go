@@ -14,12 +14,13 @@
 // request (JSON {"op": ...}), answered with one 'A' (JSON) or 'F' (why
 // not) and nothing more. flk uses these around a snapshot:
 //
-//	{"op":"caps"}           -> {"version":6,"ops":["caps","sync","clock","trim"]}
+//	{"op":"caps"}           -> {"version":7,"ops":["caps","sync","clock","trim","mem"]}
 //	{"op":"sync"}           -> {} once sync(2) has returned
 //	{"op":"clock","ns":N}   -> {} with the wall clock set to N nanoseconds
 //	                           since 1970 (a restored guest's clock is
 //	                           where it was paused)
 //
+//	{"op":"mem"}            -> {"text":T}: /proc/meminfo and /proc/vmstat
 //	{"op":"trim","path":P}  -> {"bytes":N}: the filesystem mounted at P
 //	                           discarded its free blocks (FITRIM)
 //
@@ -270,7 +271,7 @@ func control(c *conn, p []byte) {
 	}
 	switch q.Op {
 	case "caps":
-		c.send('A', []byte(`{"version":6,"ops":["caps","sync","clock","trim"]}`))
+		c.send('A', []byte(`{"version":7,"ops":["caps","sync","clock","trim","mem"]}`))
 	case "sync":
 		syscall.Sync()
 		c.send('A', []byte("{}"))
@@ -283,6 +284,15 @@ func control(c *conn, p []byte) {
 		} else {
 			c.send('A', []byte("{}"))
 		}
+	case "mem": // for a type = "memory" check: no cat needed in the image
+		a, err := os.ReadFile("/proc/meminfo")
+		if err != nil {
+			c.send('F', []byte("mem: "+err.Error()))
+			return
+		}
+		b, _ := os.ReadFile("/proc/vmstat")
+		out, _ := json.Marshal(map[string]string{"text": string(a) + string(b)})
+		c.send('A', out)
 	case "trim":
 		n, err := trim(q.Path)
 		if err != nil {

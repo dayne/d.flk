@@ -152,6 +152,26 @@ another host" (it uses no `flk peers` or `-H` yet; one view of both
 hosts is `--peers`, flk 0.24.0). flk 0.16.0 and the exec fix of 0.16.1 are in its `TODO.md`
 ("From flk 0.16.0", 2026-12-22).
 
+- [x] **Reported by lazyflk, 2026-12-23 (its sprint 15; small).** All
+  three fixed 2026-12-23 on branch `lazyflk-s15`, not merged (1: the
+  agent reads /proc itself, `mem` op). Seen on
+  mud with flk 0.25.0 on test apps since destroyed:
+  1. A `type = "memory"` check needs `cat` in the guest. On an image
+     without one (`tests/apps/static`: scratch with one busybox at
+     `/busybox`) the first deploy failed its health checks with "check
+     mem (memory under 90%) didn't pass within 60s (last try: in machine
+     ID: cat: not found in the machine (PATH=...))". Either read
+     /proc/meminfo through flk-agent itself, or say in the failure and in
+     `flk help operate` that the check needs `cat` in the image.
+  2. `flk status` prints "restarts the machine after 1 failed runs":
+     "1 failed run". The same in the `check.restart` event's detail
+     ("failed 1 runs in a row").
+  3. A wish, not a bug: once a check gave up, the next step in
+     `flk context` still reads only "check alive has been failing for
+     11s (exit 1); see flk logs ..., then check again". It could say
+     that flk restarted the machine 3 times and stopped (`gave_up` is in
+     `status --json`, which lazyflk shows on the machine's check line).
+
 - [x] **Reported by lazyflk, 2026-12-22 (its sprint 11; a bug, small).**
   A restore leftover's `at` was off by the host's UTC offset. Seen on mud
   (UTC-9) with flk 0.15.0 on `flkt-lazyflk-s11` (since destroyed): the

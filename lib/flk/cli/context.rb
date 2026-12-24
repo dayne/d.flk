@@ -224,10 +224,13 @@ module Flk
         end
       end
       ms.select(&:running?).each do |m|
+        acts = Checks.acts(m)
         Checks.results(m).each do |name, r|
           next if r["ok"] || Array(m.config["checks"]).none? { _1["name"] == name }
+          gave_up = acts.dig(name, "gave_up") == true
           st["machine #{m.id} [#{m.name}]: check #{name} has been failing for #{Util.ago(r['since']).delete_suffix(' ago')}" \
-             "#{" (#{r['detail']})" if r['detail']}; see flk logs -i #{m.id} --no-tail, then check again: flk check", "problem", machine: m.id]
+             "#{" (#{r['detail']})" if r['detail']}" \
+             "#{"; flk restarted the machine #{acts.dig(name, 'restarts')} times and stopped restarting it (it is left running)" if gave_up}; see flk logs -i #{m.id} --no-tail, then check again: flk check", "problem", machine: m.id]
         end
       end
       h["ports"]["blocked"].each { st["host port #{_1['key']} not forwarded: #{_1['blocked']}", "problem"] }
